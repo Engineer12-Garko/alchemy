@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { apiRequest } from '../../services/api_client'
+import { useOutletContext } from 'react-router-dom'
 import './workspace-pages.css'
 
 interface PlannerTask {
@@ -12,6 +13,7 @@ interface PlannerTask {
 }
 
 export default function StudyPlannerPage() {
+  const { courseId } = useOutletContext<{ courseId: number | null }>()
   const [tasks, setTasks] = useState<PlannerTask[]>([])
   const [title, setTitle] = useState('')
   const [dueAt, setDueAt] = useState('')
@@ -24,19 +26,19 @@ export default function StudyPlannerPage() {
 
   const refresh = async () => {
     try {
-      setTasks(await apiRequest<PlannerTask[]>('/planner/tasks'))
+      setTasks(await apiRequest<PlannerTask[]>(`/planner/tasks${courseId ? `?course_id=${courseId}` : ''}`))
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to refresh planner tasks')
     }
   }
   useEffect(() => {
     let active = true
-    apiRequest<PlannerTask[]>('/planner/tasks')
+    apiRequest<PlannerTask[]>(`/planner/tasks${courseId ? `?course_id=${courseId}` : ''}`)
       .then((data) => { if (active) setTasks(data) })
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : 'Unable to load planner tasks') })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [])
+  }, [courseId])
 
   useEffect(() => () => {
     const pending = pendingDeleteRef.current
@@ -51,7 +53,7 @@ export default function StudyPlannerPage() {
     setError('')
     setSaving(true)
     try {
-      await apiRequest('/planner/tasks', { method: 'POST', body: JSON.stringify({ title, due_at: new Date(dueAt).toISOString(), duration_minutes: duration }) })
+      await apiRequest('/planner/tasks', { method: 'POST', body: JSON.stringify({ title, due_at: new Date(dueAt).toISOString(), duration_minutes: duration, course_id: courseId }) })
       setTitle('')
       setDueAt('')
       await refresh()

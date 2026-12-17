@@ -10,7 +10,9 @@ from app.modules_dev1.scheduler.fsrs import update_memory_state, calculate_reten
 
 class LearnerModelService:
     @staticmethod
-    def sync_review_event(db: Session, event: ReviewEvent) -> UserMastery:
+    def sync_review_event(db: Session, event: ReviewEvent) -> UserMastery | None:
+        if event.assistance_condition != "unaided":
+            return None
         mastery = db.query(UserMastery).filter(
             UserMastery.user_id == event.user_id,
             UserMastery.course_id == event.course_id,
@@ -77,8 +79,7 @@ class LearnerModelService:
         if event.misconception_tag:
             LearnerModelService._log_misconception(db, event)
 
-        db.commit()
-        db.refresh(mastery)
+        db.flush()
         return mastery
 
     @staticmethod

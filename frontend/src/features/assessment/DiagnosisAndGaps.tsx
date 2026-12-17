@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useOutletContext } from 'react-router-dom'
 import { apiRequest } from '../../services/api_client'
 import './DiagnosisAndGaps.css'
 
@@ -11,8 +11,17 @@ interface DiagnosisData {
 
 interface ModuleStep { id: string; title: string; locked: boolean }
 interface ActiveModule { method: string; rationale: string; sessionId: string; steps: ModuleStep[] }
+interface PlacementQuestion { question_id: string; concept: string; prompt: string }
+interface PlacementResult {
+  average_score: number
+  mastery: Record<string, number>
+  gaps: string[]
+  strengths: string[]
+  grading_method: string
+}
 
 export default function DiagnosisAndGaps() {
+  const { courseId } = useOutletContext<{ courseId: number | null }>()
   const [diagnosis, setDiagnosis] = useState<DiagnosisData | null>(null)
   const [diagnosisError, setDiagnosisError] = useState('')
   const [moduleError, setModuleError] = useState('')
@@ -25,18 +34,91 @@ export default function DiagnosisAndGaps() {
   const [stepAttempt, setStepAttempt] = useState('')
   const [hasAttempt, setHasAttempt] = useState(false)
   const [moduleSolution, setModuleSolution] = useState('')
+  const [placementQuestions, setPlacementQuestions] = useState<PlacementQuestion[]>([])
+  const [placementAnswers, setPlacementAnswers] = useState<Record<string, string>>({})
+  const [placementResult, setPlacementResult] = useState<PlacementResult | null>(null)
+  const [placementBusy, setPlacementBusy] = useState(false)
+  const [placementSessionId, setPlacementSessionId] = useState('')
 
   const refreshDiagnosis = async () => {
-    setDiagnosis(await apiRequest<DiagnosisData>('/diagnosis'))
+    setDiagnosis(await apiRequest<DiagnosisData>(`/diagnosis${courseId ? `?course_id=${courseId}` : ''}`))
   }
 
   useEffect(() => {
     let active = true
-    apiRequest<DiagnosisData>('/diagnosis')
+    apiRequest<DiagnosisData>(`/diagnosis${courseId ? `?course_id=${courseId}` : ''}`)
       .then((data) => { if (active) setDiagnosis(data) })
       .catch((reason: unknown) => { if (active) setDiagnosisError(reason instanceof Error ? reason.message : 'Unable to load diagnosis data') })
     return () => { active = false }
-  }, [])
+  }, [courseId])
+
+  useEffect(() => {
+    let active = true
+    if (!courseId) {
+      setPlacementQuestions([])
+      setPlacementSessionId('')
+      return () => { active = false }
+    }
+    apiRequest<{ session_id: string; questions: PlacementQuestion[] }>(
+      `/diagnosis/placement/sessions?course_id=${courseId}`,
+      { method: 'POST' },
+    )
+      .then((data) => {
+        if (active) {
+          setPlacementSessionId(data.session_id)
+          setPlacementQuestions(data.questions)
+          setPlacementAnswers({})
+          setPlacementResult(null)
+        }
+      })
+      .catch((reason: unknown) => { if (active) setModuleError(reason instanceof Error ? reason.message : 'Unable to load placement questions') })
+    return () => { active = false }
+  }, [courseId])
+
+  const submitPlacement = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setPlacementBusy(true)
+    setModuleError('')
+    try {
+      const result = await apiRequest<PlacementResult>('/diagnosis/placement', {
+        method: 'POST',
+        body: JSON.stringify({
+          course_id: courseId,
+          session_id: placementSessionId,
+          answers: placementQuestions.map((question) => ({
+            question_id: question.question_id,
+            answer: (placementAnswers[question.question_id] ?? '').trim(),
+          })),
+        }),
+      })
+      setPlacementResult(result)
+      await refreshDiagnosis()
+    } catch (reason) {
+      setModuleError(reason instanceof Error ? reason.message : 'Unable to submit placement diagnosis')
+    } finally {
+      setPlacementBusy(false)
+    }
+  }
+
+  const startNewPlacement = async () => {
+    if (!courseId) return
+    setPlacementBusy(true)
+    setModuleError('')
+    try {
+      const data = await apiRequest<{ session_id: string; questions: PlacementQuestion[] }>(
+        `/diagnosis/placement/sessions?course_id=${courseId}`,
+        { method: 'POST' },
+      )
+      setPlacementSessionId(data.session_id)
+      setPlacementQuestions(data.questions)
+      setPlacementAnswers({})
+      setPlacementResult(null)
+    } catch (reason) {
+      setModuleError(reason instanceof Error ? reason.message : 'Unable to start a new placement session')
+    } finally {
+      setPlacementBusy(false)
+    }
+  }
 
   const startMethodModule = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -112,6 +194,36 @@ export default function DiagnosisAndGaps() {
           <div className="diagnosis-metrics"><span><strong>{diagnosis.attempts}</strong> recorded events</span><span><strong>{diagnosis.concepts.length}</strong> assessed concepts</span><span><strong>{diagnosis.mastery === null ? '—' : `${diagnosis.mastery}%`}</strong> average mastery</span></div>
           {diagnosis.concepts.length === 0 ? <p className="diagnosis-empty">No concept-level evidence yet. Complete a quiz to create your first diagnostic record.</p> : diagnosis.concepts.map((item) => <article className="diagnosis-concept" key={item.concept}><div><strong>{item.concept}</strong><small>{item.attempts} event(s) · {item.errors} incorrect</small></div><b>{item.mastery === null ? 'Not scored' : `${item.mastery}%`}</b><span>{item.status.replaceAll('_', ' ')}</span></article>)}
         </>}
+      </section>
+
+      <section aria-label="Placement diagnosis" className="diagnosis-live-module">
+        <h2>Unaided placement check</h2>
+        <p>Complete these questions without AI or hints. The result is graded deterministically on the server and creates a starting mastery estimate.</p>
+        {placementQuestions.length === 0 ? <p>Loading placement questions…</p> : (
+          <form className="diagnosis-method-form" onSubmit={(event) => void submitPlacement(event)}>
+            {placementQuestions.map((question) => (
+              <label key={question.question_id}>
+                {question.prompt}
+                <input
+                  onChange={(event) => setPlacementAnswers((current) => ({ ...current, [question.question_id]: event.target.value }))}
+                  required
+                  value={placementAnswers[question.question_id] ?? ''}
+                />
+              </label>
+            ))}
+            <button disabled={placementBusy || !placementSessionId || placementQuestions.some((question) => !(placementAnswers[question.question_id] ?? '').trim())} type="submit">
+              {placementBusy ? 'Checking…' : 'Submit placement check'}
+            </button>
+          </form>
+        )}
+        {placementResult && (
+          <div className="diagnosis-solution">
+            <h3>Placement result: {placementResult.average_score}%</h3>
+            <p>Grading: {placementResult.grading_method}. Strengths: {placementResult.strengths.join(', ') || 'None identified yet'}.</p>
+            <p>Gaps to review: {placementResult.gaps.join(', ') || 'None identified at this level'}.</p>
+            <button disabled={placementBusy} onClick={() => void startNewPlacement()} type="button">Start new placement attempt</button>
+          </div>
+        )}
       </section>
 
       <section aria-label="Adaptive study method" className="diagnosis-live-module">

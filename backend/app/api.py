@@ -1,10 +1,11 @@
 import base64
 import json
 import secrets
+import hashlib
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -13,18 +14,49 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from app.core.config import get_settings
 from app.core.database import engine, get_db
 from app.core.security import create_access_token, get_password_hash, verify_password
-from app.models import Course, LearningEvent, Material, PlannerTask, QuizQuestion, ReviewItem, StudyModuleSession, TutorMessage, User, UserPreferences, utc_now
+from app.models import AssessmentAttempt, Course, LearningEvent, Material, PlacementSession, PlannerTask, QuizQuestion, ReviewItem, StudyModuleSession, TutorMessage, User, UserPreferences, utc_now
 from app.modules_dev1.auth.router import get_current_user as require_user
+from app.modules_dev1.learner_model.service import LearnerModelService
+from app.shared.review_event import ReviewEvent
 
 settings = get_settings()
 
 
 def as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def has_pdf_signature(content: bytes) -> bool:
+    return content.startswith(b"%PDF-")
+
+
+def has_image_signature(content: bytes) -> bool:
+    return (
+        content.startswith(b"\xff\xd8\xff")
+        or content.startswith(b"\x89PNG\r\n\x1a\n")
+        or content.startswith((b"GIF87a", b"GIF89a"))
+        or (content.startswith(b"RIFF") and len(content) >= 12 and content[8:12] == b"WEBP")
+    )
+
+
+def validate_text_content(content: bytes) -> str:
+    try:
+        text = content.decode("utf-8-sig").strip()
+    except UnicodeDecodeError as error:
+        raise HTTPException(status_code=422, detail="Text uploads must be UTF-8 encoded") from error
+    if b"\x00" in content:
+        raise HTTPException(status_code=422, detail="The uploaded file is not valid UTF-8 text")
+    return text
+
+
+def fingerprint_payload(payload: Any) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 router = APIRouter()
@@ -96,7 +128,8 @@ class EventRequest(BaseModel):
 
 
 class PlacementRequest(BaseModel):
-    course_id: int | None = None
+    session_id: str = Field(min_length=1, max_length=64)
+    course_id: int = Field(gt=0)
     answers: list[dict[str, Any]] = Field(min_length=1, max_length=100)
 
 
@@ -112,16 +145,20 @@ class MethodRequest(BaseModel):
 
 
 class QuizGradeRequest(BaseModel):
+    attempt_id: str = Field(min_length=1, max_length=64)
     question_id: str = Field(min_length=1, max_length=64)
     answer: str = Field(min_length=1, max_length=2000)
     work: str = Field(default="", max_length=10000)
-    course_id: int | None = None
+    course_id: int = Field(gt=0)
+    assistance_condition: Literal["unaided", "hint-assisted", "ai-assisted"]
 
 
 class ReviewRequest(BaseModel):
+    attempt_id: str = Field(min_length=1, max_length=64)
     concept: str = Field(min_length=1, max_length=200)
     quality: int = Field(ge=0, le=5)
     course_id: int | None = None
+    assistance_condition: Literal["unaided", "hint-assisted", "ai-assisted"]
 
 
 class TaskRequest(BaseModel):
@@ -145,6 +182,28 @@ class TutorRequest(BaseModel):
 CurrentUser = Annotated[User, Depends(require_user)]
 
 
+_PLACEMENT_ITEMS = [
+    {
+        "question_id": "chain_partial_x",
+        "concept": "Partial derivatives",
+        "prompt": "For z = x^2 + y^2, find ∂z/∂x.",
+        "accepted_answers": {"2*x", "2x"},
+    },
+    {
+        "question_id": "chain_partial_y",
+        "concept": "Partial derivatives",
+        "prompt": "For z = x^2 + y^2, find ∂z/∂y.",
+        "accepted_answers": {"2*y", "2y"},
+    },
+    {
+        "question_id": "chain_chain_rule",
+        "concept": "Multivariable chain rule",
+        "prompt": "If z = x^2 + y^2, x = s cos(t), y = s sin(t), find ∂z/∂s at s=1 and t=0.",
+        "accepted_answers": {"2", "2.0", "2.00"},
+    },
+]
+
+
 def check_course(db: Session, user_id: str, course_id: int | None) -> None:
     if course_id is not None and db.scalar(select(Course.id).where(Course.id == course_id, Course.owner_id == user_id)) is None:
         raise HTTPException(status_code=404, detail="Course not found")
@@ -158,6 +217,17 @@ def user_payload(user: User, db: Session) -> dict[str, Any]:
         "display_name": user.full_name,
         "preferences": preferences.preferences if preferences else {},
     }
+
+
+def event_assistance(event: LearningEvent) -> str:
+    column_value = getattr(event, "assistance_condition", "unknown")
+    if column_value in {"unaided", "hint-assisted", "ai-assisted"}:
+        return column_value
+    details = event.details if isinstance(event.details, dict) else {}
+    detail_value = details.get("assistance_condition")
+    if detail_value in {"unaided", "hint-assisted", "ai-assisted"}:
+        return detail_value
+    return "unknown"
 
 
 def _is_gemini_key(api_key: str) -> bool:
@@ -456,11 +526,29 @@ def create_course(payload: CourseRequest, user: CurrentUser, db: Db) -> dict[str
 @router.get("/api/learner/mastery")
 def learner_mastery(user: CurrentUser, db: Db) -> list[dict[str, Any]]:
     events = db.scalars(select(LearningEvent).where(LearningEvent.owner_id == user.id, LearningEvent.score.is_not(None))).all()
-    scores: dict[str, list[float]] = {}
+    observed: dict[str, list[float]] = {}
+    assisted: dict[str, list[float]] = {}
+    unaided: dict[str, list[float]] = {}
     for event in events:
         if event.score is not None:
-            scores.setdefault(event.concept, []).append(event.score)
-    return [{"concept": key, "mastery": round(sum(values) / len(values), 1), "attempts": len(values)} for key, values in sorted(scores.items())]
+            observed.setdefault(event.concept, []).append(event.score)
+            assistance = event_assistance(event)
+            if assistance in {"hint-assisted", "ai-assisted"}:
+                assisted.setdefault(event.concept, []).append(event.score)
+            elif assistance == "unaided":
+                unaided.setdefault(event.concept, []).append(event.score)
+    return [
+        {
+            "concept": concept,
+            "observed_performance": round(sum(observed[concept]) / len(observed[concept]), 1) if observed.get(concept) else None,
+            "assisted_performance": round(sum(assisted[concept]) / len(assisted[concept]), 1) if assisted.get(concept) else None,
+            "unaided_mastery_evidence": round(sum(unaided[concept]) / len(unaided[concept]), 1) if unaided.get(concept) else None,
+            "observed_attempts": len(observed.get(concept, [])),
+            "assisted_attempts": len(assisted.get(concept, [])),
+            "unaided_attempts": len(unaided.get(concept, [])),
+        }
+        for concept in concepts
+    ]
 
 
 @router.post("/api/learner/events", status_code=201)
@@ -485,9 +573,20 @@ def get_diagnosis(user: CurrentUser, db: Db, course_id: int | None = None) -> di
     for name, attempts in by_concept.items():
         scores = [event.score for event in attempts if event.score is not None]
         mastery = round(sum(scores) / len(scores), 1) if scores else None
+        assisted_scores = [
+            event.score for event in attempts
+            if event.score is not None and event_assistance(event) in {"hint-assisted", "ai-assisted"}
+        ]
+        unaided_scores = [
+            event.score for event in attempts
+            if event.score is not None and event_assistance(event) == "unaided"
+        ]
         concepts.append({
             "concept": name,
             "mastery": mastery,
+            "observed_performance": mastery,
+            "assisted_performance": round(sum(assisted_scores) / len(assisted_scores), 1) if assisted_scores else None,
+            "unaided_mastery_evidence": round(sum(unaided_scores) / len(unaided_scores), 1) if unaided_scores else None,
             "attempts": len(attempts),
             "errors": sum(event.correct is False for event in attempts),
             "status": "needs_review" if mastery is not None and mastery < 70 else "developing" if mastery is not None else "unassessed",
@@ -496,18 +595,169 @@ def get_diagnosis(user: CurrentUser, db: Db, course_id: int | None = None) -> di
     return {"attempts": len(events), "mastery": round(sum(assessed) / len(assessed), 1) if assessed else None, "concepts": concepts}
 
 
+@router.get("/api/diagnosis/placement")
+def get_placement(user: CurrentUser, db: Db, course_id: int | None = None) -> dict[str, Any]:
+    check_course(db, user.id, course_id)
+    return {
+        "questions": [
+            {"question_id": item["question_id"], "concept": item["concept"], "prompt": item["prompt"]}
+            for item in _PLACEMENT_ITEMS
+        ],
+        "grading_method": "deterministic",
+    }
+
+
+@router.post("/api/diagnosis/placement/sessions", status_code=201)
+def create_placement_session(
+    user: CurrentUser,
+    db: Db,
+    course_id: Annotated[int, Query(gt=0)],
+) -> dict[str, Any]:
+    check_course(db, user.id, course_id)
+    session = PlacementSession(
+        id=secrets.token_urlsafe(18),
+        owner_id=user.id,
+        course_id=course_id,
+        state="in_progress",
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+    return {
+        "session_id": session.id,
+        "state": session.state,
+        "questions": [
+            {"question_id": item["question_id"], "concept": item["concept"], "prompt": item["prompt"]}
+            for item in _PLACEMENT_ITEMS
+        ],
+    }
+
+
 @router.post("/api/diagnosis/placement")
 def submit_placement(payload: PlacementRequest, user: CurrentUser, db: Db) -> dict[str, Any]:
     check_course(db, user.id, payload.course_id)
-    if any("correct" in answer for answer in payload.answers):
-        raise HTTPException(
-            status_code=422,
-            detail="Placement correctness is calculated by the server and cannot be submitted by the client.",
-        )
-    raise HTTPException(
-        status_code=501,
-        detail="Placement assessment questions are not configured yet.",
+    session = db.scalar(
+        select(PlacementSession)
+        .where(PlacementSession.id == payload.session_id)
+        .with_for_update()
     )
+    if session is None:
+        raise HTTPException(status_code=404, detail="Placement session not found")
+    if session.owner_id != user.id:
+        raise HTTPException(status_code=404, detail="Placement session not found")
+    if session.course_id != payload.course_id:
+        raise HTTPException(status_code=409, detail="Placement session belongs to a different course")
+    if session.state == "expired":
+        raise HTTPException(status_code=409, detail="Placement session has expired")
+    fingerprint = fingerprint_payload({
+        "session_id": payload.session_id,
+        "course_id": payload.course_id,
+        "answers": sorted(
+            [
+                {
+                    "question_id": answer.get("question_id"),
+                    "answer": str(answer.get("answer", "")),
+                }
+                for answer in payload.answers
+            ],
+            key=lambda answer: str(answer["question_id"]),
+        ),
+    })
+    if session.state == "completed":
+        if session.fingerprint != fingerprint:
+            raise HTTPException(status_code=409, detail="Completed placement sessions are immutable")
+        return session.result
+
+    items = _PLACEMENT_ITEMS
+    catalog = {item["question_id"]: item for item in items}
+    answers_by_id: dict[str, dict[str, Any]] = {}
+    for answer in payload.answers:
+        question_id = answer.get("question_id")
+        if not isinstance(question_id, str) or question_id not in catalog:
+            raise HTTPException(status_code=422, detail="Placement includes an unknown question")
+        if question_id in answers_by_id:
+            raise HTTPException(status_code=422, detail="Each placement question may be answered once")
+        if "answer" not in answer or not str(answer.get("answer", "")).strip():
+            raise HTTPException(status_code=422, detail="Every placement question requires a non-empty answer")
+        answers_by_id[question_id] = answer
+    if set(answers_by_id) != set(catalog):
+        raise HTTPException(status_code=422, detail="Answer every configured placement question")
+
+    results: list[dict[str, Any]] = []
+    concept_scores: dict[str, list[float]] = {}
+    for item in items:
+        answer = answers_by_id[item["question_id"]]
+        raw_answer = str(answer.get("answer", "")).strip().lower().replace(" ", "")
+        accepted = {str(value).lower().replace(" ", "") for value in item["accepted_answers"]}
+        correct = raw_answer in accepted
+        score = 100.0 if correct else 0.0
+        concept_scores.setdefault(str(item["concept"]), []).append(score)
+        db.add(LearningEvent(
+            owner_id=user.id,
+            course_id=payload.course_id,
+            attempt_id=session.id,
+            assistance_condition="unaided",
+            concept=str(item["concept"]),
+            event_type="placement",
+            correct=correct,
+            score=score,
+            details={
+                "question_id": item["question_id"],
+                "answer": str(answer.get("answer", "")),
+                "assistance_condition": "unaided",
+                "grading_method": "deterministic",
+            },
+        ))
+        results.append({
+            "question_id": item["question_id"],
+            "concept": item["concept"],
+            "correct": correct,
+            "score": score,
+        })
+    for result in results:
+        score = int(result["score"])
+        rating = 4 if score >= 90 else 3 if score >= 70 else 2 if score >= 35 else 1
+        LearnerModelService.sync_review_event(db, ReviewEvent(
+            user_id=user.id,
+            course_id=payload.course_id,
+            concept_id=result["concept"],
+            question_id=result["question_id"],
+            is_correct=bool(result["correct"]),
+            rating=rating,
+            score_ratio=score / 100,
+            turnaround_seconds=0,
+            assistance_condition="unaided",
+        ))
+
+    mastery = {
+        concept: round(sum(scores) / len(scores), 1)
+        for concept, scores in sorted(concept_scores.items())
+    }
+    average = round(sum(mastery.values()) / len(mastery), 1)
+    gaps = [concept for concept, score in mastery.items() if score < 70]
+    strengths = [concept for concept, score in mastery.items() if score >= 70]
+    result_payload = {
+        "session_id": session.id,
+        "state": "completed",
+        "questions": [
+            {"question_id": item["question_id"], "concept": item["concept"], "prompt": item["prompt"]}
+            for item in items
+        ],
+        "results": results,
+        "attempts": len(results),
+        "average_score": average,
+        "mastery": mastery,
+        "gaps": gaps,
+        "strengths": strengths,
+        "grading_method": "deterministic",
+    }
+    session.state = "completed"
+    session.fingerprint = fingerprint
+    session.result = result_payload
+    session.completed_at = utc_now()
+    db.commit()
+    db.refresh(session)
+    return result_payload
 
 
 @router.post("/api/method-router/select")
@@ -594,13 +844,15 @@ _SAMPLE_GRADING_MODE = "built_in_chain_rule"
 
 
 @router.get("/api/quizzes/sample")
-def sample_quiz(user: CurrentUser, db: Db) -> dict[str, Any]:
+def sample_quiz(user: CurrentUser, db: Db, course_id: int | None = None) -> dict[str, Any]:
+    check_course(db, user.id, course_id)
     # Return the existing sample question for this user if one already exists,
     # rather than creating a new DB row on every page visit.
     existing = db.scalar(
         select(QuizQuestion).where(
             QuizQuestion.owner_id == user.id,
             QuizQuestion.grading_mode == _SAMPLE_GRADING_MODE,
+            QuizQuestion.course_id == course_id,
         ).order_by(QuizQuestion.created_at.desc())
     )
     if existing is not None:
@@ -608,6 +860,7 @@ def sample_quiz(user: CurrentUser, db: Db) -> dict[str, Any]:
     question = QuizQuestion(
         id=secrets.token_urlsafe(24),
         owner_id=user.id,
+        course_id=course_id,
         concept=_SAMPLE_CONCEPT,
         prompt="Let z = x^2 + y^2, x = s cos(t), y = s sin(t). Find ∂z/∂s at s=1, t=0. Show both dependency branches.",
         expected_answer="2",
@@ -630,6 +883,27 @@ async def grade_quiz(payload: QuizGradeRequest, user: CurrentUser, db: Db) -> di
     )
     if question is None:
         raise HTTPException(status_code=404, detail="Practice question not found")
+    if question.course_id is None or question.course_id != payload.course_id:
+        raise HTTPException(status_code=409, detail="Question is not available in the selected course")
+    fingerprint = fingerprint_payload({
+        "attempt_id": payload.attempt_id,
+        "question_id": payload.question_id,
+        "answer": payload.answer,
+        "work": payload.work,
+        "course_id": payload.course_id,
+        "assistance_condition": payload.assistance_condition,
+    })
+    existing_attempt = db.get(AssessmentAttempt, payload.attempt_id)
+    if existing_attempt is not None:
+        if (
+            existing_attempt.owner_id != user.id
+            or existing_attempt.course_id != payload.course_id
+            or existing_attempt.question_id != payload.question_id
+            or existing_attempt.attempt_type != "quiz"
+            or existing_attempt.fingerprint != fingerprint
+        ):
+            raise HTTPException(status_code=409, detail="Attempt ID has already been used for a different submission")
+        return existing_attempt.result
     if question.grading_mode == "built_in_chain_rule":
         try:
             value = float(payload.answer.strip())
@@ -666,9 +940,21 @@ async def grade_quiz(payload: QuizGradeRequest, user: CurrentUser, db: Db) -> di
         # reasoning rubric, so do not infer completion from non-empty work.
         reasoning_complete = None
     db.add(LearningEvent(
-        owner_id=user.id, course_id=payload.course_id, concept=question.concept, event_type="quiz_attempt",
+        owner_id=user.id,
+        course_id=payload.course_id,
+        attempt_id=payload.attempt_id,
+        assistance_condition=payload.assistance_condition,
+        concept=question.concept,
+        event_type="quiz_attempt",
         correct=value_correct, score=score,
-        details={"value_correct": value_correct, "reasoning_complete": reasoning_complete, "answer": payload.answer, "work": payload.work},
+        details={
+            "value_correct": value_correct,
+            "reasoning_complete": reasoning_complete,
+            "answer": payload.answer,
+            "work": payload.work,
+            "assistance_condition": payload.assistance_condition,
+            "grading_method": "deterministic" if question.grading_mode == "built_in_chain_rule" else "ai",
+        },
     ))
     review = db.scalar(select(ReviewItem).where(
         ReviewItem.owner_id == user.id,
@@ -682,19 +968,82 @@ async def grade_quiz(payload: QuizGradeRequest, user: CurrentUser, db: Db) -> di
             concept=question.concept,
             due_at=utc_now() + timedelta(days=1),
         ))
-    db.commit()
-    return {"score": score, "correct": value_correct, "value_correct": value_correct, "reasoning_complete": reasoning_complete, "feedback": feedback}
+    if payload.assistance_condition == "unaided":
+        rating = 4 if score >= 90 else 3 if score >= 70 else 2 if score >= 35 else 1
+        LearnerModelService.sync_review_event(db, ReviewEvent(
+            user_id=user.id,
+            course_id=payload.course_id,
+            concept_id=question.concept,
+            question_id=question.id,
+            is_correct=value_correct,
+            rating=rating,
+            score_ratio=score / 100,
+            turnaround_seconds=0,
+            assistance_condition=payload.assistance_condition,
+        ))
+    result_payload = {
+        "score": score,
+        "correct": value_correct,
+        "value_correct": value_correct,
+        "reasoning_complete": reasoning_complete,
+        "feedback": feedback,
+        "grading_method": "deterministic" if question.grading_mode == "built_in_chain_rule" else "ai",
+        "assistance_condition": payload.assistance_condition,
+    }
+    db.add(AssessmentAttempt(
+        id=payload.attempt_id,
+        owner_id=user.id,
+        course_id=payload.course_id,
+        attempt_type="quiz",
+        question_id=payload.question_id,
+        assistance_condition=payload.assistance_condition,
+        fingerprint=fingerprint,
+        result=result_payload,
+        completed_at=utc_now(),
+    ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        replay = db.get(AssessmentAttempt, payload.attempt_id)
+        if replay is not None:
+            if replay.fingerprint != fingerprint or replay.owner_id != user.id:
+                raise HTTPException(status_code=409, detail="Attempt ID has already been used for a different submission")
+            return replay.result
+        raise
+    return result_payload
 
 
 @router.get("/api/scheduler/reviews")
-def get_reviews(user: CurrentUser, db: Db) -> list[dict[str, Any]]:
-    rows = db.scalars(select(ReviewItem).where(ReviewItem.owner_id == user.id).order_by(ReviewItem.due_at)).all()
+def get_reviews(user: CurrentUser, db: Db, course_id: int | None = None) -> list[dict[str, Any]]:
+    check_course(db, user.id, course_id)
+    query = select(ReviewItem).where(ReviewItem.owner_id == user.id)
+    if course_id is not None:
+        query = query.where(ReviewItem.course_id == course_id)
+    rows = db.scalars(query.order_by(ReviewItem.due_at)).all()
     return [{"id": r.id, "concept": r.concept, "due_at": as_utc(r.due_at), "interval_days": r.interval_days, "repetitions": r.repetitions, "last_score": r.last_score} for r in rows]
 
 
 @router.post("/api/scheduler/reviews")
 def submit_review(payload: ReviewRequest, user: CurrentUser, db: Db) -> dict[str, Any]:
     check_course(db, user.id, payload.course_id)
+    fingerprint = fingerprint_payload({
+        "attempt_id": payload.attempt_id,
+        "concept": payload.concept,
+        "quality": payload.quality,
+        "course_id": payload.course_id,
+        "assistance_condition": payload.assistance_condition,
+    })
+    existing_attempt = db.get(AssessmentAttempt, payload.attempt_id)
+    if existing_attempt is not None:
+        if (
+            existing_attempt.owner_id != user.id
+            or existing_attempt.course_id != payload.course_id
+            or existing_attempt.attempt_type != "review"
+            or existing_attempt.fingerprint != fingerprint
+        ):
+            raise HTTPException(status_code=409, detail="Attempt ID has already been used for a different submission")
+        return existing_attempt.result
     item = db.scalar(select(ReviewItem).where(
         ReviewItem.owner_id == user.id,
         ReviewItem.course_id == payload.course_id,
@@ -703,23 +1052,77 @@ def submit_review(payload: ReviewRequest, user: CurrentUser, db: Db) -> dict[str
     if item is None:
         item = ReviewItem(owner_id=user.id, course_id=payload.course_id, concept=payload.concept)
         db.add(item)
-    if payload.quality < 3:
-        item.repetitions, item.interval_days = 0, 1
+    rating = 1 if payload.quality <= 1 else 2 if payload.quality == 2 else 3 if payload.quality <= 4 else 4
+    mastery = LearnerModelService.sync_review_event(db, ReviewEvent(
+        user_id=user.id,
+        course_id=payload.course_id,
+        concept_id=payload.concept,
+        question_id=f"review-{payload.concept}",
+        is_correct=payload.quality >= 3,
+        rating=rating,
+        score_ratio=payload.quality / 5,
+        turnaround_seconds=0,
+        assistance_condition=payload.assistance_condition,
+    ))
+    if mastery is not None:
+        item.repetitions = mastery.reps
+        item.interval_days = max(1, round(mastery.stability))
+        item.ease_factor = max(1.3, min(2.5, 2.5 - (mastery.difficulty - 5) * 0.1))
+        item.due_at = mastery.next_review_due
     else:
         item.repetitions += 1
         item.interval_days = 1 if item.repetitions == 1 else 6 if item.repetitions == 2 else round(item.interval_days * item.ease_factor)
-        item.ease_factor = max(1.3, item.ease_factor + 0.1 - (5 - payload.quality) * (0.08 + (5 - payload.quality) * 0.02))
+        item.due_at = utc_now() + timedelta(days=item.interval_days)
     item.last_score = payload.quality
-    item.due_at = utc_now() + timedelta(days=item.interval_days)
-    db.add(LearningEvent(owner_id=user.id, course_id=payload.course_id, concept=payload.concept, event_type="spaced_review", correct=payload.quality >= 3, score=payload.quality * 20))
-    db.commit()
+    db.add(LearningEvent(
+        owner_id=user.id,
+        course_id=payload.course_id,
+        attempt_id=payload.attempt_id,
+        assistance_condition=payload.assistance_condition,
+        concept=payload.concept,
+        event_type="spaced_review",
+        correct=payload.quality >= 3,
+        score=payload.quality * 20,
+        details={"assistance_condition": payload.assistance_condition, "grading_method": "deterministic"},
+    ))
+    result_payload = {
+        "concept": item.concept,
+        "interval_days": item.interval_days,
+        "due_at": as_utc(item.due_at).isoformat(),
+        "ease_factor": item.ease_factor,
+    }
+    db.add(AssessmentAttempt(
+        id=payload.attempt_id,
+        owner_id=user.id,
+        course_id=payload.course_id,
+        attempt_type="review",
+        question_id=None,
+        assistance_condition=payload.assistance_condition,
+        fingerprint=fingerprint,
+        result=result_payload,
+        completed_at=utc_now(),
+    ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        replay = db.get(AssessmentAttempt, payload.attempt_id)
+        if replay is not None:
+            if replay.fingerprint != fingerprint or replay.owner_id != user.id:
+                raise HTTPException(status_code=409, detail="Attempt ID has already been used for a different submission")
+            return replay.result
+        raise
     db.refresh(item)
-    return {"concept": item.concept, "interval_days": item.interval_days, "due_at": as_utc(item.due_at), "ease_factor": item.ease_factor}
+    return result_payload
 
 
 @router.get("/api/planner/tasks")
-def list_tasks(user: CurrentUser, db: Db) -> list[dict[str, Any]]:
-    tasks = db.scalars(select(PlannerTask).where(PlannerTask.owner_id == user.id).order_by(PlannerTask.due_at)).all()
+def list_tasks(user: CurrentUser, db: Db, course_id: int | None = None) -> list[dict[str, Any]]:
+    check_course(db, user.id, course_id)
+    query = select(PlannerTask).where(PlannerTask.owner_id == user.id)
+    if course_id is not None:
+        query = query.where(PlannerTask.course_id == course_id)
+    tasks = db.scalars(query.order_by(PlannerTask.due_at)).all()
     return [{"id": t.id, "title": t.title, "description": t.description, "due_at": as_utc(t.due_at), "duration_minutes": t.duration_minutes, "completed": t.completed, "course_id": t.course_id} for t in tasks]
 
 
@@ -753,31 +1156,54 @@ def remove_task(task_id: int, user: CurrentUser, db: Db) -> None:
 
 
 @router.get("/api/progress")
-def get_progress(user: CurrentUser, db: Db) -> dict[str, Any]:
+def get_progress(user: CurrentUser, db: Db, course_id: int | None = None) -> dict[str, Any]:
+    check_course(db, user.id, course_id)
     # Only include events from real user work (quiz attempts, placement, spaced review)
     # Exclude system-generated events like method_selected, auto-created samples, etc.
     REAL_EVENT_TYPES = {"quiz_attempt", "spaced_review", "placement"}
-    events = db.scalars(
-        select(LearningEvent).where(
-            LearningEvent.owner_id == user.id,
-            LearningEvent.event_type.in_(REAL_EVENT_TYPES)
-        )
-    ).all()
-    groups: dict[str, list[float]] = {}
+    event_query = select(LearningEvent).where(
+        LearningEvent.owner_id == user.id,
+        LearningEvent.event_type.in_(REAL_EVENT_TYPES),
+    )
+    if course_id is not None:
+        event_query = event_query.where(LearningEvent.course_id == course_id)
+    events = db.scalars(event_query).all()
+    observed: dict[str, list[float]] = {}
+    assisted: dict[str, list[float]] = {}
+    unaided: dict[str, list[float]] = {}
     for event in events:
         if event.event_type in {"quiz_attempt", "placement"} and event.score is not None:
-            groups.setdefault(event.concept, []).append(event.score)
-    reviews = db.scalars(select(ReviewItem).where(ReviewItem.owner_id == user.id)).all()
+            observed.setdefault(event.concept, []).append(event.score)
+            assistance = event_assistance(event)
+            if assistance in {"hint-assisted", "ai-assisted"}:
+                assisted.setdefault(event.concept, []).append(event.score)
+            elif assistance == "unaided":
+                unaided.setdefault(event.concept, []).append(event.score)
+    review_query = select(ReviewItem).where(ReviewItem.owner_id == user.id)
+    if course_id is not None:
+        review_query = review_query.where(ReviewItem.course_id == course_id)
+    reviews = db.scalars(review_query).all()
+    concepts = sorted(set(observed) | set(assisted) | set(unaided))
     return {
         "attempts": len(events),
-        "mastery": [{"concept": name, "score": round(sum(scores) / len(scores), 1), "attempts": len(scores)} for name, scores in sorted(groups.items())],
+        "observed_attempts": len([event for event in events if event.event_type in {"quiz_attempt", "placement"}]),
+        "assisted_attempts": len([event for event in events if event.event_type in {"quiz_attempt", "placement"} and event_assistance(event) in {"hint-assisted", "ai-assisted"}]),
+        "unaided_attempts": len([event for event in events if event.event_type in {"quiz_attempt", "placement"} and event_assistance(event) == "unaided"]),
+        "observed_mastery": [{"concept": name, "score": round(sum(scores) / len(scores), 1), "attempts": len(scores)} for name, scores in sorted(observed.items())],
+        "assisted_performance": [{"concept": name, "score": round(sum(scores) / len(scores), 1), "attempts": len(scores)} for name, scores in sorted(assisted.items())],
+        "unaided_mastery_evidence": [{"concept": name, "score": round(sum(scores) / len(scores), 1), "attempts": len(scores)} for name, scores in sorted(unaided.items())],
+        "mastery": [{"concept": name, "score": round(sum(scores) / len(scores), 1), "attempts": len(scores)} for name, scores in sorted(observed.items())],
         "reviews_due": sum(as_utc(review.due_at) <= utc_now() for review in reviews),
     }
 
 
 @router.get("/api/materials")
-def list_materials(user: CurrentUser, db: Db) -> list[dict[str, Any]]:
-    rows = db.scalars(select(Material).where(Material.owner_id == user.id).order_by(Material.created_at.desc())).all()
+def list_materials(user: CurrentUser, db: Db, course_id: int | None = None) -> list[dict[str, Any]]:
+    check_course(db, user.id, course_id)
+    query = select(Material).where(Material.owner_id == user.id)
+    if course_id is not None:
+        query = query.where(Material.course_id == course_id)
+    rows = db.scalars(query.order_by(Material.created_at.desc())).all()
     return [{"id": row.id, "filename": row.filename, "content_type": row.content_type, "byte_size": row.byte_size, "created_at": row.created_at} for row in rows]
 
 
@@ -789,21 +1215,23 @@ async def upload_material(user: CurrentUser, db: Db, file: UploadFile = File(...
         raise HTTPException(status_code=413, detail=f"File exceeds the {settings.max_upload_mb} MB upload limit")
     filename = Path(file.filename or "upload").name[:255]
     content_type = file.content_type or "application/octet-stream"
-    try:
-        if content_type == "application/pdf" or filename.lower().endswith(".pdf"):
-            try:
-                reader = PdfReader(BytesIO(content))
-                extracted_text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
-            except Exception as pdf_error:
-                raise HTTPException(status_code=422, detail=f"Could not read PDF: {pdf_error}") from pdf_error
-            if not extracted_text:
-                raise HTTPException(status_code=422, detail="PDF contains no extractable text; use OCR for image-only pages.")
-        elif content_type.startswith("text/") or filename.lower().endswith((".md", ".txt", ".csv")):
-            extracted_text = content.decode("utf-8-sig").strip()
-        else:
-            raise HTTPException(status_code=415, detail="Supported documents are PDF, TXT, Markdown and CSV.")
-    except UnicodeDecodeError as error:
-        raise HTTPException(status_code=422, detail="Text uploads must be UTF-8 encoded") from error
+    is_pdf = content_type == "application/pdf" or filename.lower().endswith(".pdf")
+    is_text = content_type.startswith("text/")
+    is_text_filename = filename.lower().endswith((".md", ".txt", ".csv"))
+    if is_pdf:
+        if not has_pdf_signature(content):
+            raise HTTPException(status_code=422, detail="The uploaded PDF has an invalid file signature")
+        try:
+            reader = PdfReader(BytesIO(content))
+            extracted_text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+        except (PdfReadError, ValueError, TypeError, KeyError) as error:
+            raise HTTPException(status_code=422, detail="Could not read a valid PDF file") from error
+        if not extracted_text:
+            raise HTTPException(status_code=422, detail="PDF contains no extractable text; use OCR for image-only pages.")
+    elif is_text or is_text_filename:
+        extracted_text = validate_text_content(content)
+    else:
+        raise HTTPException(status_code=415, detail="Supported documents are PDF, TXT, Markdown and CSV.")
     row = Material(owner_id=user.id, course_id=course_id, filename=filename, content_type=content_type, extracted_text=extracted_text, byte_size=len(content))
     db.add(row)
     db.commit()
@@ -874,7 +1302,13 @@ def list_tutor_conversations(user: CurrentUser, db: Db) -> list[str]:
 
 
 @router.post("/api/ai/generate-question")
-async def generate_question(user: CurrentUser, db: Db, concept: Annotated[str, Query(min_length=1, max_length=200)]) -> dict[str, str]:
+async def generate_question(
+    user: CurrentUser,
+    db: Db,
+    concept: Annotated[str, Query(min_length=1, max_length=200)],
+    course_id: Annotated[int, Query(gt=0)],
+) -> dict[str, str]:
+    check_course(db, user.id, course_id)
     response = await provider_chat([
         {
             "role": "system",
@@ -907,6 +1341,7 @@ async def generate_question(user: CurrentUser, db: Db, concept: Annotated[str, Q
     question = QuizQuestion(
         id=secrets.token_urlsafe(24),
         owner_id=user.id,
+        course_id=course_id,
         concept=data["concept"][:200],
         prompt=data["prompt"][:4000],
         expected_answer=data["answer"][:4000],
@@ -925,6 +1360,8 @@ async def recognize_image(user: CurrentUser, file: UploadFile = File(...)) -> di
     media_type = file.content_type or ""
     if not media_type.startswith("image/"):
         raise HTTPException(status_code=415, detail="Upload an image to recognize handwriting or equations")
+    if not has_image_signature(content):
+        raise HTTPException(status_code=422, detail="The uploaded image has an invalid file signature")
     data_url = f"data:{media_type};base64,{base64.b64encode(content).decode('ascii')}"
     transcription = await provider_chat([{"role": "user", "content": [
         {"type": "text", "text": "Transcribe all visible text and math exactly. Use [unclear] where uncertain. Return plain text only."},

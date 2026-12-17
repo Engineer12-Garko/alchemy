@@ -145,7 +145,7 @@ export default function AppLayout() {
         </header>
 
         <main className="main-content">
-          <Outlet />
+          <Outlet context={{ courseId: selectedCourse?.id ?? null }} />
         </main>
       </div>
 

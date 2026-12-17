@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import './course-materials.css'
 import '../../features/assessment/diagnostic-review.css'
 import { apiRequest } from '../../services/api_client'
+import { useOutletContext } from 'react-router-dom'
 
 interface MaterialRecord { id: number; filename: string; content_type: string; byte_size: number; created_at: string }
 
@@ -18,6 +19,7 @@ function Icon({ children, className = '' }: { children: string; className?: stri
 
 function CourseMaterials() {
   const navigateTo = useNavigate()
+  const { courseId } = useOutletContext<{ courseId: number | null }>()
   const [zoom, setZoom] = useState(100)
   const [documentSearch, setDocumentSearch] = useState('')
   const [query, setQuery] = useState('')
@@ -34,7 +36,7 @@ function CourseMaterials() {
 
   useEffect(() => {
     let active = true
-    apiRequest<MaterialRecord[]>('/materials')
+    apiRequest<MaterialRecord[]>(`/materials${courseId ? `?course_id=${courseId}` : ''}`)
       .then(async (data) => {
         if (!active) return
         setMaterials(data)
@@ -50,7 +52,7 @@ function CourseMaterials() {
       })
       .catch((reason: unknown) => { if (active) setMaterialError(reason instanceof Error ? reason.message : 'Unable to load uploaded materials') })
     return () => { active = false }
-  }, [])
+  }, [courseId])
 
   const showToast = (message: string) => {
     setToast(message)
@@ -105,7 +107,10 @@ function CourseMaterials() {
     const form = new FormData()
     form.append('file', file)
     try {
-      const uploaded = await apiRequest<{ id: number; filename: string; characters_extracted: number }>('/materials', { method: 'POST', body: form })
+      const uploaded = await apiRequest<{ id: number; filename: string; characters_extracted: number }>(
+        `/materials${courseId ? `?course_id=${courseId}` : ''}`,
+        { method: 'POST', body: form },
+      )
       const record: MaterialRecord = { id: uploaded.id, filename: uploaded.filename, content_type: file.type || 'application/octet-stream', byte_size: file.size, created_at: new Date().toISOString() }
       const detail = await apiRequest<{ id: number; filename: string; text: string }>(`/materials/${record.id}`)
       setMaterials((current) => [record, ...current.filter((item) => item.id !== record.id)])

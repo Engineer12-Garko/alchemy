@@ -32,7 +32,17 @@ def main() -> None:
         tables = set(inspect(connection).get_table_names())
 
     expected_tables = set(Base.metadata.tables)
-    if "alembic_version" not in tables and expected_tables.issubset(tables):
+    if "alembic_version" not in tables:
+        if not tables:
+            command.upgrade(config, "head")
+            return
+        # Some legacy deployments contain SQLAlchemy-created tables but no
+        # Alembic version table and may be missing later tables such as quiz_questions.
+        if "quiz_questions" not in tables:
+            from app.models import QuizQuestion
+            QuizQuestion.__table__.create(bind=engine, checkfirst=True)
+            tables.add("quiz_questions")
+
         with engine.connect() as connection:
             inspector = inspect(connection)
             review_constraints = {
@@ -47,6 +57,13 @@ def main() -> None:
             misconception_constraints = {
                 item.get("name") for item in inspector.get_unique_constraints("misconception_logs")
             }
+            has_new_integrity_tables = {"assessment_attempts", "placement_sessions"}.issubset(tables)
+            learning_columns = {item["name"] for item in inspector.get_columns("learning_events")}
+            quiz_columns = {item["name"] for item in inspector.get_columns("quiz_questions")}
+            mastery_columns = {item["name"]: item["type"] for item in inspector.get_columns("user_mastery")}
+            misconception_columns = {item["name"]: item["type"] for item in inspector.get_columns("misconception_logs")}
+            mastery_course_integer = "course_id" in mastery_columns and "INT" in str(mastery_columns["course_id"]).upper()
+            misconception_course_integer = "course_id" in misconception_columns and "INT" in str(misconception_columns["course_id"]).upper()
 
         scoped_indexes = {
             "uq_review_owner_course_concept", "uq_review_owner_unscoped_concept"
@@ -55,16 +72,19 @@ def main() -> None:
             scoped_indexes.issubset(review_indexes)
             and "uq_mastery_user_course_concept" in mastery_constraints
             and "uq_misconception_user_course_concept_tag" in misconception_constraints
+            and has_new_integrity_tables
+            and {"attempt_id", "assistance_condition"}.issubset(learning_columns)
+            and "course_id" in quiz_columns
+            and mastery_course_integer
+            and misconception_course_integer
         ):
             command.stamp(config, "head")
             return
 
-        if "uq_review_owner_concept" not in review_constraints:
-            raise RuntimeError(
-                "Database has no Alembic version and does not match a known schema; refusing to stamp it."
-            )
-
-        command.stamp(config, "dffe37253d0d")
+        if "uq_review_owner_concept" in review_constraints:
+            command.stamp(config, "dffe37253d0d")
+        else:
+            command.stamp(config, "8c2d1f4e7a10")
 
     command.upgrade(config, "head")
 

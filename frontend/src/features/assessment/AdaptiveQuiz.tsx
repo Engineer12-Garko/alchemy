@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useOutletContext } from 'react-router-dom'
 import { ApiError, apiRequest } from '../../services/api_client'
 import './AdaptiveQuiz.css'
 
@@ -15,6 +15,8 @@ interface QuizResult {
   value_correct: boolean
   reasoning_complete: boolean | null
   feedback: string
+  grading_method?: 'deterministic' | 'ai'
+  assistance_condition?: 'unaided' | 'hint-assisted' | 'ai-assisted'
 }
 
 function errorCopy(error: Error) {
@@ -47,6 +49,7 @@ function asError(reason: unknown, fallback: string): Error {
 }
 
 export default function AdaptiveQuiz() {
+  const { courseId } = useOutletContext<{ courseId: number | null }>()
   const [question, setQuestion] = useState<PracticeQuestion | null>(null)
   const [answer, setAnswer] = useState('')
   const [work, setWork] = useState('')
@@ -58,14 +61,21 @@ export default function AdaptiveQuiz() {
   const [generating, setGenerating] = useState(false)
   const [requestedConcept, setRequestedConcept] = useState('')
   const [sampleRetry, setSampleRetry] = useState(0)
+  const [assistanceCondition, setAssistanceCondition] = useState<'unaided' | 'hint-assisted' | 'ai-assisted'>('unaided')
+  const [attemptId, setAttemptId] = useState(() => crypto.randomUUID())
 
   useEffect(() => {
     let active = true
     setLoading(true)
     setError(null)
     setErrorAction(null)
-    apiRequest<PracticeQuestion>('/quizzes/sample')
-      .then((data) => { if (active) setQuestion(data) })
+    apiRequest<PracticeQuestion>(`/quizzes/sample${courseId ? `?course_id=${courseId}` : ''}`)
+      .then((data) => {
+        if (active) {
+          setQuestion(data)
+          setAttemptId(crypto.randomUUID())
+        }
+      })
       .catch((reason: unknown) => {
         if (!active) return
         setError(asError(reason, 'Unable to load a practice question'))
@@ -73,7 +83,7 @@ export default function AdaptiveQuiz() {
       })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [sampleRetry])
+  }, [sampleRetry, courseId])
 
   const generateQuestion = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -85,12 +95,13 @@ export default function AdaptiveQuiz() {
     setResult(null)
     try {
       const generated = await apiRequest<PracticeQuestion>(
-        `/ai/generate-question?concept=${encodeURIComponent(concept)}`,
+        `/ai/generate-question?concept=${encodeURIComponent(concept)}${courseId ? `&course_id=${courseId}` : ''}`,
         { method: 'POST' },
       )
       setQuestion(generated)
       setAnswer('')
       setWork('')
+      setAttemptId(crypto.randomUUID())
     } catch (reason) {
       setError(asError(reason, 'Unable to generate a question'))
       setErrorAction('generate')
@@ -108,7 +119,14 @@ export default function AdaptiveQuiz() {
     try {
       const grade = await apiRequest<QuizResult>('/quizzes/grade', {
         method: 'POST',
-        body: JSON.stringify({ question_id: question.id, answer: answer.trim(), work: work.trim() }),
+        body: JSON.stringify({
+          attempt_id: attemptId,
+          question_id: question.id,
+          answer: answer.trim(),
+          work: work.trim(),
+          assistance_condition: assistanceCondition,
+          course_id: courseId,
+        }),
       })
       setResult(grade)
     } catch (reason) {
@@ -179,10 +197,26 @@ export default function AdaptiveQuiz() {
         </div>
 
         <form className="quiz-live-form" onSubmit={(event) => void submitAnswer(event)}>
+          <label htmlFor="quiz-assistance">Attempt condition</label>
+          <select
+            id="quiz-assistance"
+            onChange={(event) => {
+              setAssistanceCondition(event.target.value as 'unaided' | 'hint-assisted' | 'ai-assisted')
+              setAttemptId(crypto.randomUUID())
+            }}
+            value={assistanceCondition}
+          >
+            <option value="unaided">Unaided</option>
+            <option value="hint-assisted">Hint-assisted</option>
+            <option value="ai-assisted">AI-assisted</option>
+          </select>
           <label htmlFor="quiz-live-work">Your working <span>Optional</span></label>
           <textarea
             id="quiz-live-work"
-            onChange={(event) => setWork(event.target.value)}
+            onChange={(event) => {
+              setWork(event.target.value)
+              setAttemptId(crypto.randomUUID())
+            }}
             placeholder="Show the steps you used to reach your answer."
             value={work}
           />
@@ -191,7 +225,10 @@ export default function AdaptiveQuiz() {
             <input
               autoComplete="off"
               id="quiz-live-answer"
-              onChange={(event) => setAnswer(event.target.value)}
+              onChange={(event) => {
+                setAnswer(event.target.value)
+                setAttemptId(crypto.randomUUID())
+              }}
               placeholder="Type your answer"
               required
               value={answer}
@@ -209,7 +246,12 @@ export default function AdaptiveQuiz() {
             <b>{result.score}%</b>
           </div>
           <p>{result.feedback}</p>
-          <small>Final answer: {result.value_correct ? 'correct' : 'incorrect'}{result.reasoning_complete !== null ? ` · Working: ${result.reasoning_complete ? 'complete' : 'needs another step'}` : ''}</small>
+          <small>
+            Final answer: {result.value_correct ? 'correct' : 'incorrect'}
+            {result.reasoning_complete !== null ? ` · Working: ${result.reasoning_complete ? 'complete' : 'needs another step'}` : ''}
+            {` · ${result.grading_method === 'ai' ? 'AI graded' : 'Deterministic grading'}`}
+            {` · ${result.assistance_condition === 'unaided' ? 'Unaided attempt' : `${result.assistance_condition ?? 'assisted'} attempt`}`}
+          </small>
         </section>}
       </section>}
     </div>

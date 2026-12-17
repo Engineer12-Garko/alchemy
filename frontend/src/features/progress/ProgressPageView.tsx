@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { apiRequest } from '../../services/api_client'
+import { useOutletContext } from 'react-router-dom'
 import '../planner/workspace-pages.css'
 
 interface ConceptMastery { concept: string; score: number; attempts: number }
@@ -16,22 +17,37 @@ const reviewRatings = [
 ]
 
 export default function ProgressPageView() {
+  const { courseId } = useOutletContext<{ courseId: number | null }>()
   const [data, setData] = useState<ProgressState | null>(null)
   const [reviews, setReviews] = useState<ScheduledReview[]>([])
   const [error, setError] = useState('')
+  const [reviewAttemptIds, setReviewAttemptIds] = useState<Record<string, string>>({})
   useEffect(() => {
     let active = true
-    Promise.all([apiRequest<ProgressState>('/progress'), apiRequest<ScheduledReview[]>('/scheduler/reviews')])
+    const courseQuery = courseId ? `?course_id=${courseId}` : ''
+    Promise.all([apiRequest<ProgressState>(`/progress${courseQuery}`), apiRequest<ScheduledReview[]>(`/scheduler/reviews${courseQuery}`)])
       .then(([result, scheduled]) => { if (active) { setData(result); setReviews(scheduled) } })
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : 'Unable to load progress') })
     return () => { active = false }
-  }, [])
+  }, [courseId])
 
   const gradeReview = async (concept: string, quality: number) => {
     setError('')
+    const attemptKey = `${concept}:${quality}`
+    const attemptId = reviewAttemptIds[attemptKey] ?? crypto.randomUUID()
+    if (!reviewAttemptIds[attemptKey]) {
+      setReviewAttemptIds((current) => ({ ...current, [attemptKey]: attemptId }))
+    }
     try {
-      await apiRequest('/scheduler/reviews', { method: 'POST', body: JSON.stringify({ concept, quality }) })
-      const [updatedProgress, scheduled] = await Promise.all([apiRequest<ProgressState>('/progress'), apiRequest<ScheduledReview[]>('/scheduler/reviews')])
+      await apiRequest('/scheduler/reviews', { method: 'POST', body: JSON.stringify({
+        attempt_id: attemptId,
+        concept,
+        quality,
+        course_id: courseId,
+        assistance_condition: 'unaided',
+      }) })
+      const courseQuery = courseId ? `?course_id=${courseId}` : ''
+      const [updatedProgress, scheduled] = await Promise.all([apiRequest<ProgressState>(`/progress${courseQuery}`), apiRequest<ScheduledReview[]>(`/scheduler/reviews${courseQuery}`)])
       setData(updatedProgress)
       setReviews(scheduled)
     } catch (reason) {

@@ -1,0 +1,87 @@
+.concept-explainer {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--border-card, #e1e8e5);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.concept-explainer__eyebrow {
+  margin: 0;
+  color: var(--text-muted, #55645f);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.concept-explainer h3 {
+  margin: 4px 0;
+}
+
+.concept-explainer__graph {
+  width: 100%;
+  max-width: 360px;
+  height: auto;
+}
+
+.concept-explainer__graph line {
+  stroke: #0b5d4e;
+  stroke-width: 2;
+}
+
+.concept-explainer__graph circle {
+  fill: #e4f1ed;
+  stroke: #0b5d4e;
+}
+
+.concept-explainer__graph text {
+  font-size: 10px;
+  fill: #14201c;
+}
+
+.concept-explainer__slider,
+.concept-explainer__steps {
+  display: grid;
+  gap: 8px;
+}
+
+.concept-explainer__steps {
+  padding: 0;
+  list-style: none;
+}
+
+.concept-explainer__steps li {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f7f9f8;
+}
+
+.concept-explainer__steps li.is-active {
+  background: #e4f1ed;
+}
+
+.concept-explainer__nav,
+.concept-explainer__steps button {
+  display: flex;
+  gap: 8px;
+}
+
+.concept-explainer button {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #d5dedb;
+  border-radius: 10px;
+  background: #fff;
+  color: #14201c;
+  cursor: pointer;
+}
+
+.concept-explainer button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.concept-explainer input[type='range'] {
+  accent-color: #0b5d4e;
+}

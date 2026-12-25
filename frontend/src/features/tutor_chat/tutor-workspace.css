@@ -1098,9 +1098,10 @@
 
 .insight-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
 }
 
 .insight-title > span {
@@ -1110,7 +1111,7 @@
   gap: 5px;
   color: #314158;
   font-family: 'Plus Jakarta Sans', sans-serif;
-  font-size: 9px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -1121,11 +1122,11 @@
 
 .insight-title > small {
   flex: 0 0 auto;
-  padding: 3px 5px;
+  padding: 3px 6px;
   border-radius: 4px;
   background: #edf3fc;
   color: #59677c;
-  font-size: 6px;
+  font-size: 11px;
 }
 
 .scratchpad-work {

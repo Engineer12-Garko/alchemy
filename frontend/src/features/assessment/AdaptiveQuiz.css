@@ -258,6 +258,37 @@
   overflow-wrap: anywhere;
 }
 
+.quiz-secondary-button {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid #d5dedb;
+  border-radius: 10px;
+  background: #fff;
+  color: #0b5d4e;
+  cursor: pointer;
+}
+
+.quiz-optional-details {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.quiz-optional-details summary {
+  cursor: pointer;
+  color: #293d55;
+  font-weight: 650;
+}
+
+.quiz-optional-details select,
+.quiz-optional-details textarea {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #dae3ef;
+  border-radius: 8px;
+}
+
 .quiz-live-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

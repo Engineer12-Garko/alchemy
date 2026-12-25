@@ -9,12 +9,12 @@ interface ProgressSummary { attempts: number; reviews_due: number }
 
 const navigation = [
   { path: '/', icon: 'space_dashboard', label: 'Overview' },
-  { path: '/ai-tutor', icon: 'neurology', label: 'AI Tutor Workspace' },
-  { path: '/diagnosis', icon: 'troubleshoot', label: 'Diagnosis & Gaps' },
-  { path: '/quiz', icon: 'quiz', label: 'Practice & Quizzes' },
-  { path: '/study-planner', icon: 'calendar_month', label: 'Study Planner' },
-  { path: '/resources', icon: 'folder_copy', label: 'Learning Resources' },
-  { path: '/progress', icon: 'insights', label: 'Progress & Insights' },
+  { path: '/quiz', icon: 'quiz', label: 'Practice' },
+  { path: '/diagnosis', icon: 'troubleshoot', label: 'Diagnosis' },
+  { path: '/ai-tutor', icon: 'neurology', label: 'Tutor' },
+  { path: '/resources', icon: 'folder_copy', label: 'Materials' },
+  { path: '/study-planner', icon: 'calendar_month', label: 'Planner' },
+  { path: '/progress', icon: 'insights', label: 'Progress' },
   { path: '/settings', icon: 'settings', label: 'Settings' },
 ];
 

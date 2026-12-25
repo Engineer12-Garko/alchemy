@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link, useOutletContext } from 'react-router-dom'
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
+import ConceptExplainer, { type ExplainerData } from '../../components/ConceptExplainer'
+import '../../components/concept-explainer.css'
 import { apiRequest } from '../../services/api_client'
 import './DiagnosisAndGaps.css'
 
@@ -19,9 +21,21 @@ interface PlacementResult {
   strengths: string[]
   grading_method: string
 }
+interface ResourceRecommendation {
+  id: string
+  title: string
+  kind: string
+  concept: string
+  reason: string
+  href: string
+}
+
+type DiagnosisTab = 'placement' | 'gaps' | 'study'
 
 export default function DiagnosisAndGaps() {
   const { courseId } = useOutletContext<{ courseId: number | null }>()
+  const [searchParams] = useSearchParams()
+  const [tab, setTab] = useState<DiagnosisTab>('placement')
   const [diagnosis, setDiagnosis] = useState<DiagnosisData | null>(null)
   const [diagnosisError, setDiagnosisError] = useState('')
   const [moduleError, setModuleError] = useState('')
@@ -39,6 +53,8 @@ export default function DiagnosisAndGaps() {
   const [placementResult, setPlacementResult] = useState<PlacementResult | null>(null)
   const [placementBusy, setPlacementBusy] = useState(false)
   const [placementSessionId, setPlacementSessionId] = useState('')
+  const [recommendations, setRecommendations] = useState<ResourceRecommendation[]>([])
+  const [explainer, setExplainer] = useState<ExplainerData | null>(null)
 
   const refreshDiagnosis = async () => {
     setDiagnosis(await apiRequest<DiagnosisData>(`/diagnosis${courseId ? `?course_id=${courseId}` : ''}`))
@@ -49,27 +65,29 @@ export default function DiagnosisAndGaps() {
     apiRequest<DiagnosisData>(`/diagnosis${courseId ? `?course_id=${courseId}` : ''}`)
       .then((data) => { if (active) setDiagnosis(data) })
       .catch((reason: unknown) => { if (active) setDiagnosisError(reason instanceof Error ? reason.message : 'Unable to load diagnosis data') })
+    apiRequest<{ recommendations: ResourceRecommendation[] }>(`/resources/recommendations${courseId ? `?course_id=${courseId}` : ''}`)
+      .then((data) => { if (active) setRecommendations(data.recommendations) })
+      .catch(() => undefined)
+    const requested = searchParams.get('explainer') || 'multivariable-chain-rule'
+    apiRequest<ExplainerData>(`/explainers/${requested}`)
+      .then((data) => { if (active) setExplainer(data) })
+      .catch(() => { if (active) setExplainer(null) })
     return () => { active = false }
-  }, [courseId])
+  }, [courseId, searchParams])
 
   useEffect(() => {
+    if (!courseId) return
     let active = true
-    if (!courseId) {
-      setPlacementQuestions([])
-      setPlacementSessionId('')
-      return () => { active = false }
-    }
     apiRequest<{ session_id: string; questions: PlacementQuestion[] }>(
       `/diagnosis/placement/sessions?course_id=${courseId}`,
       { method: 'POST' },
     )
       .then((data) => {
-        if (active) {
-          setPlacementSessionId(data.session_id)
-          setPlacementQuestions(data.questions)
-          setPlacementAnswers({})
-          setPlacementResult(null)
-        }
+        if (!active) return
+        setPlacementSessionId(data.session_id)
+        setPlacementQuestions(data.questions)
+        setPlacementAnswers({})
+        setPlacementResult(null)
       })
       .catch((reason: unknown) => { if (active) setModuleError(reason instanceof Error ? reason.message : 'Unable to load placement questions') })
     return () => { active = false }
@@ -183,66 +201,99 @@ export default function DiagnosisAndGaps() {
 
   const currentStep = module?.steps.find((step) => !completedSteps.includes(step.id))
 
+  if (!courseId) {
+    return (
+      <div className="diagnosis-gaps">
+        <header className="diagnosis-page-heading"><h1>Diagnosis</h1><p>Select a course in the sidebar to start placement.</p></header>
+      </div>
+    )
+  }
+
   return (
-    <main className="diagnosis-gaps">
-      <header className="diagnosis-page-heading"><span>LEARNER MODEL</span><h1>Diagnosis &amp; Learning Gaps</h1><p>Review patterns from your saved attempts and launch an adaptive method module.</p></header>
-      <section aria-label="Saved learner diagnosis" className="diagnosis-live-summary">
-        <div className="diagnosis-summary-heading"><div><strong>Diagnostic summary</strong><p>Calculated from your account's graded learning events.</p></div><Link to="/quiz">Take a practice quiz</Link></div>
-        {diagnosisError && <p role="alert">{diagnosisError}</p>}
-        {!diagnosis && !diagnosisError && <p>Loading diagnostic results…</p>}
-        {diagnosis && <>
-          <div className="diagnosis-metrics"><span><strong>{diagnosis.attempts}</strong> recorded events</span><span><strong>{diagnosis.concepts.length}</strong> assessed concepts</span><span><strong>{diagnosis.mastery === null ? '—' : `${diagnosis.mastery}%`}</strong> average mastery</span></div>
-          {diagnosis.concepts.length === 0 ? <p className="diagnosis-empty">No concept-level evidence yet. Complete a quiz to create your first diagnostic record.</p> : diagnosis.concepts.map((item) => <article className="diagnosis-concept" key={item.concept}><div><strong>{item.concept}</strong><small>{item.attempts} event(s) · {item.errors} incorrect</small></div><b>{item.mastery === null ? 'Not scored' : `${item.mastery}%`}</b><span>{item.status.replaceAll('_', ' ')}</span></article>)}
-        </>}
-      </section>
+    <div className="diagnosis-gaps">
+      <header className="diagnosis-page-heading"><h1>Diagnosis</h1><p>Start with a short placement check, then review gaps.</p></header>
+      <div className="diagnosis-tabs" role="tablist" aria-label="Diagnosis views">
+        <button aria-selected={tab === 'placement'} onClick={() => setTab('placement')} role="tab" type="button">Placement</button>
+        <button aria-selected={tab === 'gaps'} onClick={() => setTab('gaps')} role="tab" type="button">Gaps</button>
+        <button aria-selected={tab === 'study'} onClick={() => setTab('study')} role="tab" type="button">Study method</button>
+      </div>
 
-      <section aria-label="Placement diagnosis" className="diagnosis-live-module">
-        <h2>Unaided placement check</h2>
-        <p>Complete these questions without AI or hints. The result is graded deterministically on the server and creates a starting mastery estimate.</p>
-        {placementQuestions.length === 0 ? <p>Loading placement questions…</p> : (
-          <form className="diagnosis-method-form" onSubmit={(event) => void submitPlacement(event)}>
-            {placementQuestions.map((question) => (
-              <label key={question.question_id}>
-                {question.prompt}
-                <input
-                  onChange={(event) => setPlacementAnswers((current) => ({ ...current, [question.question_id]: event.target.value }))}
-                  required
-                  value={placementAnswers[question.question_id] ?? ''}
-                />
-              </label>
-            ))}
-            <button disabled={placementBusy || !placementSessionId || placementQuestions.some((question) => !(placementAnswers[question.question_id] ?? '').trim())} type="submit">
-              {placementBusy ? 'Checking…' : 'Submit placement check'}
-            </button>
-          </form>
-        )}
-        {placementResult && (
-          <div className="diagnosis-solution">
-            <h3>Placement result: {placementResult.average_score}%</h3>
-            <p>Grading: {placementResult.grading_method}. Strengths: {placementResult.strengths.join(', ') || 'None identified yet'}.</p>
-            <p>Gaps to review: {placementResult.gaps.join(', ') || 'None identified at this level'}.</p>
-            <button disabled={placementBusy} onClick={() => void startNewPlacement()} type="button">Start new placement attempt</button>
-          </div>
-        )}
-      </section>
+      {tab === 'placement' && (
+        <section aria-label="Placement diagnosis" className="diagnosis-live-module">
+          <h2>Unaided placement check</h2>
+          <p>Answer without hints. Results stay on this course.</p>
+          {placementQuestions.length === 0 ? <p>Loading placement questions…</p> : (
+            <form className="diagnosis-method-form" onSubmit={(event) => void submitPlacement(event)}>
+              {placementQuestions.map((question) => (
+                <label key={question.question_id}>
+                  {question.prompt}
+                  <input
+                    onChange={(event) => setPlacementAnswers((current) => ({ ...current, [question.question_id]: event.target.value }))}
+                    required
+                    value={placementAnswers[question.question_id] ?? ''}
+                  />
+                </label>
+              ))}
+              <button disabled={placementBusy || !placementSessionId || placementQuestions.some((question) => !(placementAnswers[question.question_id] ?? '').trim())} type="submit">
+                {placementBusy ? 'Checking…' : 'Submit placement check'}
+              </button>
+            </form>
+          )}
+          {placementResult && (
+            <div className="diagnosis-solution">
+              <h3>Placement result: {placementResult.average_score}%</h3>
+              <p>Strengths: {placementResult.strengths.join(', ') || 'None identified yet'}.</p>
+              <p>Gaps to review: {placementResult.gaps.join(', ') || 'None identified at this level'}.</p>
+              <button disabled={placementBusy} onClick={() => void startNewPlacement()} type="button">Start new placement attempt</button>
+            </div>
+          )}
+        </section>
+      )}
 
-      <section aria-label="Adaptive study method" className="diagnosis-live-module">
-        <h2>Choose an adaptive study method</h2>
-        <p>The method router considers your topic, confidence, and recent difficulty. Study steps require an attempt before the worked solution is revealed.</p>
-        <form className="diagnosis-method-form" onSubmit={(event) => void startMethodModule(event)}>
-          <label>Concept or topic<input onChange={(event) => setConcept(event.target.value)} placeholder="e.g. multivariable chain rule" required value={concept} /></label>
-          <label>Confidence <span>{Math.round(confidence * 100)}%</span><input max="1" min="0" onChange={(event) => setConfidence(Number(event.target.value))} step="0.05" type="range" value={confidence} /></label>
-          <label>Recent difficulty (optional)<input onChange={(event) => setRecentError(event.target.value)} placeholder="e.g. missed a dependency branch" value={recentError} /></label>
-          <button disabled={moduleBusy || !concept.trim()} type="submit">{moduleBusy ? 'Selecting method…' : 'Select method and start'}</button>
-        </form>
-        {module && <article className="diagnosis-module-session"><h3>{module.method.replaceAll('_', ' ')}</h3><p>{module.rationale}</p><ol>{module.steps.map((step) => <li className={completedSteps.includes(step.id) ? 'is-complete' : ''} key={step.id}>{step.title}{completedSteps.includes(step.id) ? ' · Attempt submitted' : ''}</li>)}</ol>
-          {currentStep && <div className="diagnosis-step-entry"><label htmlFor="study-step-attempt">Your attempt for: {currentStep.title}</label><textarea id="study-step-attempt" onChange={(event) => setStepAttempt(event.target.value)} value={stepAttempt} /><button disabled={moduleBusy || !stepAttempt.trim()} onClick={() => void submitMethodStep(currentStep)} type="button">{moduleBusy ? 'Saving…' : 'Submit attempt'}</button></div>}
-          {hasAttempt && <button disabled={moduleBusy} onClick={() => void revealSolution()} type="button">{moduleBusy ? 'Loading…' : 'Reveal worked solution'}</button>}
-          {moduleSolution && <div className="diagnosis-solution"><h3>Worked solution</h3><p>{moduleSolution}</p></div>}
-        </article>}
-        {moduleError && <p className="diagnosis-module-error" role="alert">{moduleError}</p>}
-      </section>
-      <nav aria-label="Learning workflow shortcuts" className="diagnosis-shortcuts"><Link to="/resources">Upload course materials</Link><Link to="/study-planner">Open study planner</Link><Link to="/progress">View progress and reviews</Link></nav>
-    </main>
+      {tab === 'gaps' && (
+        <section aria-label="Saved learner diagnosis" className="diagnosis-live-summary">
+          <div className="diagnosis-summary-heading"><div><strong>Diagnostic summary</strong><p>Calculated from your saved attempts.</p></div><Link to="/quiz">Practice</Link></div>
+          {diagnosisError && <p role="alert">{diagnosisError}</p>}
+          {!diagnosis && !diagnosisError && <p>Loading diagnostic results…</p>}
+          {diagnosis && <>
+            {diagnosis.concepts.length === 0 ? <p className="diagnosis-empty">No concept-level evidence yet. Complete placement or a quiz first.</p> : diagnosis.concepts.map((item) => <article className="diagnosis-concept" key={item.concept}><div><strong>{item.concept}</strong><small>{item.attempts} event(s) · {item.errors} incorrect</small></div><b>{item.mastery === null ? 'Not scored' : `${item.mastery}%`}</b><span>{item.status.replaceAll('_', ' ')}</span></article>)}
+          </>}
+          {recommendations.length > 0 && (
+            <div className="diagnosis-resources">
+              <h3>Recommended resources</h3>
+              {recommendations.map((item) => (
+                <article key={item.id}>
+                  <strong>{item.title}</strong>
+                  <small>{item.kind} · {item.concept}</small>
+                  <p>{item.reason}</p>
+                  <Link to={item.href}>Open</Link>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {tab === 'study' && (
+        <>
+          {explainer && <ConceptExplainer explainer={explainer} />}
+          <section aria-label="Adaptive study method" className="diagnosis-live-module">
+            <h2>Choose a study method</h2>
+            <form className="diagnosis-method-form" onSubmit={(event) => void startMethodModule(event)}>
+              <label>Concept or topic<input onChange={(event) => setConcept(event.target.value)} placeholder="e.g. multivariable chain rule" required value={concept} /></label>
+              <label>Confidence <span>{Math.round(confidence * 100)}%</span><input max="1" min="0" onChange={(event) => setConfidence(Number(event.target.value))} step="0.05" type="range" value={confidence} /></label>
+              <label>Recent difficulty (optional)<input onChange={(event) => setRecentError(event.target.value)} placeholder="e.g. missed a dependency branch" value={recentError} /></label>
+              <button disabled={moduleBusy || !concept.trim()} type="submit">{moduleBusy ? 'Selecting method…' : 'Start method'}</button>
+            </form>
+            {module && <article className="diagnosis-module-session"><h3>{module.method.replaceAll('_', ' ')}</h3><p>{module.rationale}</p><ol>{module.steps.map((step) => <li className={completedSteps.includes(step.id) ? 'is-complete' : ''} key={step.id}>{step.title}{completedSteps.includes(step.id) ? ' · Attempt submitted' : ''}</li>)}</ol>
+              {currentStep && <div className="diagnosis-step-entry"><label htmlFor="study-step-attempt">Your attempt for: {currentStep.title}</label><textarea id="study-step-attempt" onChange={(event) => setStepAttempt(event.target.value)} value={stepAttempt} /><button disabled={moduleBusy || !stepAttempt.trim()} onClick={() => void submitMethodStep(currentStep)} type="button">{moduleBusy ? 'Saving…' : 'Submit attempt'}</button></div>}
+              {hasAttempt && <button disabled={moduleBusy} onClick={() => void revealSolution()} type="button">{moduleBusy ? 'Loading…' : 'Reveal worked solution'}</button>}
+              {moduleSolution && <div className="diagnosis-solution"><h3>Worked solution</h3><p>{moduleSolution}</p></div>}
+            </article>}
+          </section>
+        </>
+      )}
+      {moduleError && <p className="diagnosis-module-error" role="alert">{moduleError}</p>}
+    </div>
   )
 }

@@ -22,7 +22,9 @@ from app.core.security import create_access_token, get_password_hash, verify_pas
 from app.models import AssessmentAttempt, Course, LearningEvent, Material, PlacementSession, PlannerTask, QuizQuestion, ReviewItem, StudyModuleSession, TutorMessage, User, UserPreferences, utc_now
 from app.modules_dev1.auth.router import get_current_user as require_user
 from app.modules_dev1.learner_model.service import LearnerModelService
+from app.placement import placement_items_for_course, public_questions
 from app.shared.review_event import ReviewEvent
+from app.study_tools import EXPLAINERS, planner_recommendations, recommend_resources, search_materials
 
 settings = get_settings()
 
@@ -149,7 +151,7 @@ class QuizGradeRequest(BaseModel):
     question_id: str = Field(min_length=1, max_length=64)
     answer: str = Field(min_length=1, max_length=2000)
     work: str = Field(default="", max_length=10000)
-    course_id: int = Field(gt=0)
+    course_id: int | None = Field(default=None, gt=0)
     assistance_condition: Literal["unaided", "hint-assisted", "ai-assisted"]
 
 
@@ -167,6 +169,7 @@ class TaskRequest(BaseModel):
     due_at: datetime
     duration_minutes: int = Field(default=30, ge=5, le=1440)
     course_id: int | None = None
+    kind: Literal["study", "exam", "deadline"] = "study"
 
 
 class TaskCompletionRequest(BaseModel):
@@ -180,28 +183,6 @@ class TutorRequest(BaseModel):
 
 
 CurrentUser = Annotated[User, Depends(require_user)]
-
-
-_PLACEMENT_ITEMS = [
-    {
-        "question_id": "chain_partial_x",
-        "concept": "Partial derivatives",
-        "prompt": "For z = x^2 + y^2, find ∂z/∂x.",
-        "accepted_answers": {"2*x", "2x"},
-    },
-    {
-        "question_id": "chain_partial_y",
-        "concept": "Partial derivatives",
-        "prompt": "For z = x^2 + y^2, find ∂z/∂y.",
-        "accepted_answers": {"2*y", "2y"},
-    },
-    {
-        "question_id": "chain_chain_rule",
-        "concept": "Multivariable chain rule",
-        "prompt": "If z = x^2 + y^2, x = s cos(t), y = s sin(t), find ∂z/∂s at s=1 and t=0.",
-        "accepted_answers": {"2", "2.0", "2.00"},
-    },
-]
 
 
 def check_course(db: Session, user_id: str, course_id: int | None) -> None:
@@ -282,7 +263,7 @@ def configured_ai(provider_override: str | None = None) -> tuple[str, str, str, 
             )
 
     if provider == "gemini":
-        base_url = settings.gemini_base_url.rstrip("/") if settings.gemini_base_url else GEMINI_BASE_URL
+        base_url = (settings.gemini_base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
         key = settings.gemini_api_key or (settings.openai_api_key if _is_gemini_key(settings.openai_api_key) else "")
         model = settings.gemini_model
         if not key or not model:
@@ -397,6 +378,22 @@ async def provider_chat(
                     },
                 )
     except httpx.RequestError as error:
+        has_gemini_fallback = bool(
+            settings.gemini_model
+            and (settings.gemini_api_key or _is_gemini_key(settings.openai_api_key))
+        )
+        if (
+            provider == "openai"
+            and provider_override is None
+            and settings.ai_provider.strip().lower() == "auto"
+            and has_gemini_fallback
+        ):
+            return await provider_chat(
+                messages,
+                temperature,
+                provider_override="gemini",
+                json_mode=json_mode,
+            )
         raise HTTPException(
             status_code=502,
             detail=_provider_connection_detail("AI", base_url, error),
@@ -408,7 +405,7 @@ async def provider_chat(
             and (settings.gemini_api_key or _is_gemini_key(settings.openai_api_key))
         )
         if (
-            response.status_code in (401, 403)
+            response.status_code in (400, 401, 403, 408, 429, 500, 502, 503, 504)
             and provider == "openai"
             and provider_override is None
             and settings.ai_provider.strip().lower() == "auto"
@@ -420,15 +417,30 @@ async def provider_chat(
                 provider_override="gemini",
                 json_mode=json_mode,
             )
+        if json_mode and provider == "openai" and response.status_code == 400:
+            return await provider_chat(
+                messages,
+                temperature,
+                provider_override=provider_override,
+                json_mode=False,
+            )
         raise HTTPException(status_code=502, detail=_provider_http_error_detail(response.status_code, "AI"))
     
     try:
+        payload = response.json()
         if provider == "gemini":
             # Gemini response format: {"candidates": [{"content": {"parts": [{"text": "..."}]}}]}
-            text = response.json()["candidates"][0]["content"]["parts"][0]["text"]
+            text = payload["candidates"][0]["content"]["parts"][0]["text"]
         else:
             # OpenAI response format: {"choices": [{"message": {"content": "..."}]}}
-            text = response.json()["choices"][0]["message"]["content"]
+            content = payload["choices"][0]["message"]["content"]
+            if isinstance(content, list):
+                text = "".join(
+                    part.get("text", "") if isinstance(part, dict) else str(part)
+                    for part in content
+                )
+            else:
+                text = content
     except (ValueError, KeyError, IndexError, TypeError) as error:
         raise HTTPException(status_code=502, detail="AI provider returned an invalid chat completion") from error
     
@@ -537,6 +549,7 @@ def learner_mastery(user: CurrentUser, db: Db) -> list[dict[str, Any]]:
                 assisted.setdefault(event.concept, []).append(event.score)
             elif assistance == "unaided":
                 unaided.setdefault(event.concept, []).append(event.score)
+    concepts = sorted(set(observed) | set(assisted) | set(unaided))
     return [
         {
             "concept": concept,
@@ -589,20 +602,27 @@ def get_diagnosis(user: CurrentUser, db: Db, course_id: int | None = None) -> di
             "unaided_mastery_evidence": round(sum(unaided_scores) / len(unaided_scores), 1) if unaided_scores else None,
             "attempts": len(attempts),
             "errors": sum(event.correct is False for event in attempts),
-            "status": "needs_review" if mastery is not None and mastery < 70 else "developing" if mastery is not None else "unassessed",
+            "status": "needs_review" if mastery is not None and mastery < 70 else "mastered" if mastery is not None and mastery >= 85 else "developing" if mastery is not None else "unassessed",
         })
     assessed = [item["mastery"] for item in concepts if item["mastery"] is not None]
     return {"attempts": len(events), "mastery": round(sum(assessed) / len(assessed), 1) if assessed else None, "concepts": concepts}
 
 
+def _course_for_placement(db: Session, user_id: str, course_id: int | None) -> Course | None:
+    if course_id is None:
+        return None
+    course = db.scalar(select(Course).where(Course.id == course_id, Course.owner_id == user_id))
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found")
+    return course
+
+
 @router.get("/api/diagnosis/placement")
 def get_placement(user: CurrentUser, db: Db, course_id: int | None = None) -> dict[str, Any]:
     check_course(db, user.id, course_id)
+    items = placement_items_for_course(_course_for_placement(db, user.id, course_id))
     return {
-        "questions": [
-            {"question_id": item["question_id"], "concept": item["concept"], "prompt": item["prompt"]}
-            for item in _PLACEMENT_ITEMS
-        ],
+        "questions": public_questions(items),
         "grading_method": "deterministic",
     }
 
@@ -613,7 +633,8 @@ def create_placement_session(
     db: Db,
     course_id: Annotated[int, Query(gt=0)],
 ) -> dict[str, Any]:
-    check_course(db, user.id, course_id)
+    course = _course_for_placement(db, user.id, course_id)
+    items = placement_items_for_course(course)
     session = PlacementSession(
         id=secrets.token_urlsafe(18),
         owner_id=user.id,
@@ -626,10 +647,7 @@ def create_placement_session(
     return {
         "session_id": session.id,
         "state": session.state,
-        "questions": [
-            {"question_id": item["question_id"], "concept": item["concept"], "prompt": item["prompt"]}
-            for item in _PLACEMENT_ITEMS
-        ],
+        "questions": public_questions(items),
     }
 
 
@@ -668,7 +686,7 @@ def submit_placement(payload: PlacementRequest, user: CurrentUser, db: Db) -> di
             raise HTTPException(status_code=409, detail="Completed placement sessions are immutable")
         return session.result
 
-    items = _PLACEMENT_ITEMS
+    items = placement_items_for_course(_course_for_placement(db, user.id, payload.course_id))
     catalog = {item["question_id"]: item for item in items}
     answers_by_id: dict[str, dict[str, Any]] = {}
     for answer in payload.answers:
@@ -739,10 +757,7 @@ def submit_placement(payload: PlacementRequest, user: CurrentUser, db: Db) -> di
     result_payload = {
         "session_id": session.id,
         "state": "completed",
-        "questions": [
-            {"question_id": item["question_id"], "concept": item["concept"], "prompt": item["prompt"]}
-            for item in items
-        ],
+        "questions": public_questions(items),
         "results": results,
         "attempts": len(results),
         "average_score": average,
@@ -872,9 +887,19 @@ def sample_quiz(user: CurrentUser, db: Db, course_id: int | None = None) -> dict
     return {"id": question.id, "concept": question.concept, "prompt": question.prompt}
 
 
+def resolve_quiz_course_id(question: QuizQuestion, requested_course_id: int | None) -> int:
+    if requested_course_id is not None and question.course_id is not None and question.course_id != requested_course_id:
+        raise HTTPException(status_code=409, detail="Question is not available in the selected course")
+    course_id = requested_course_id or question.course_id
+    if course_id is None:
+        raise HTTPException(status_code=400, detail="Select a course before grading this question.")
+    if question.course_id is not None and question.course_id != course_id:
+        raise HTTPException(status_code=409, detail="Question is not available in the selected course")
+    return course_id
+
+
 @router.post("/api/quizzes/grade")
 async def grade_quiz(payload: QuizGradeRequest, user: CurrentUser, db: Db) -> dict[str, Any]:
-    check_course(db, user.id, payload.course_id)
     question = db.scalar(
         select(QuizQuestion).where(
             QuizQuestion.id == payload.question_id,
@@ -883,21 +908,23 @@ async def grade_quiz(payload: QuizGradeRequest, user: CurrentUser, db: Db) -> di
     )
     if question is None:
         raise HTTPException(status_code=404, detail="Practice question not found")
-    if question.course_id is None or question.course_id != payload.course_id:
-        raise HTTPException(status_code=409, detail="Question is not available in the selected course")
+    course_id = resolve_quiz_course_id(question, payload.course_id)
+    check_course(db, user.id, course_id)
+    if question.course_id is None:
+        question.course_id = course_id
     fingerprint = fingerprint_payload({
         "attempt_id": payload.attempt_id,
         "question_id": payload.question_id,
         "answer": payload.answer,
         "work": payload.work,
-        "course_id": payload.course_id,
+        "course_id": course_id,
         "assistance_condition": payload.assistance_condition,
     })
     existing_attempt = db.get(AssessmentAttempt, payload.attempt_id)
     if existing_attempt is not None:
         if (
             existing_attempt.owner_id != user.id
-            or existing_attempt.course_id != payload.course_id
+            or existing_attempt.course_id != course_id
             or existing_attempt.question_id != payload.question_id
             or existing_attempt.attempt_type != "quiz"
             or existing_attempt.fingerprint != fingerprint
@@ -927,10 +954,24 @@ async def grade_quiz(payload: QuizGradeRequest, user: CurrentUser, db: Db) -> di
             {"role": "user", "content": json.dumps({"question": question.prompt, "reference_answer": question.expected_answer, "reference_explanation": question.explanation, "student_answer": payload.answer, "student_work": payload.work})},
         ])
         try:
-            grade = json.loads(raw_grade)
+            candidate = raw_grade.strip()
+            if candidate.startswith("```"):
+                candidate = candidate.removeprefix("```").removeprefix("json").strip()
+                if candidate.endswith("```"):
+                    candidate = candidate[:-3].strip()
+            if not candidate.startswith("{"):
+                start = candidate.find("{")
+                end = candidate.rfind("}")
+                if start >= 0 and end > start:
+                    candidate = candidate[start : end + 1]
+            grade = json.loads(candidate)
             score = grade["score"]
             correct = grade["correct"]
             feedback = grade["feedback"]
+            if type(score) is float and score.is_integer():
+                score = int(score)
+            if isinstance(correct, str) and correct.lower() in {"true", "false"}:
+                correct = correct.lower() == "true"
             if type(score) is not int or not 0 <= score <= 100 or not isinstance(correct, bool) or not isinstance(feedback, str) or not feedback.strip():
                 raise ValueError("invalid grade fields")
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
@@ -941,7 +982,7 @@ async def grade_quiz(payload: QuizGradeRequest, user: CurrentUser, db: Db) -> di
         reasoning_complete = None
     db.add(LearningEvent(
         owner_id=user.id,
-        course_id=payload.course_id,
+        course_id=course_id,
         attempt_id=payload.attempt_id,
         assistance_condition=payload.assistance_condition,
         concept=question.concept,
@@ -958,13 +999,13 @@ async def grade_quiz(payload: QuizGradeRequest, user: CurrentUser, db: Db) -> di
     ))
     review = db.scalar(select(ReviewItem).where(
         ReviewItem.owner_id == user.id,
-        ReviewItem.course_id == payload.course_id,
+        ReviewItem.course_id == course_id,
         ReviewItem.concept == question.concept,
     ))
     if review is None:
         db.add(ReviewItem(
             owner_id=user.id,
-            course_id=payload.course_id,
+            course_id=course_id,
             concept=question.concept,
             due_at=utc_now() + timedelta(days=1),
         ))
@@ -972,7 +1013,7 @@ async def grade_quiz(payload: QuizGradeRequest, user: CurrentUser, db: Db) -> di
         rating = 4 if score >= 90 else 3 if score >= 70 else 2 if score >= 35 else 1
         LearnerModelService.sync_review_event(db, ReviewEvent(
             user_id=user.id,
-            course_id=payload.course_id,
+            course_id=course_id,
             concept_id=question.concept,
             question_id=question.id,
             is_correct=value_correct,
@@ -993,7 +1034,7 @@ async def grade_quiz(payload: QuizGradeRequest, user: CurrentUser, db: Db) -> di
     db.add(AssessmentAttempt(
         id=payload.attempt_id,
         owner_id=user.id,
-        course_id=payload.course_id,
+        course_id=course_id,
         attempt_type="quiz",
         question_id=payload.question_id,
         assistance_condition=payload.assistance_condition,
@@ -1123,17 +1164,23 @@ def list_tasks(user: CurrentUser, db: Db, course_id: int | None = None) -> list[
     if course_id is not None:
         query = query.where(PlannerTask.course_id == course_id)
     tasks = db.scalars(query.order_by(PlannerTask.due_at)).all()
-    return [{"id": t.id, "title": t.title, "description": t.description, "due_at": as_utc(t.due_at), "duration_minutes": t.duration_minutes, "completed": t.completed, "course_id": t.course_id} for t in tasks]
+    return [{"id": t.id, "title": t.title, "description": t.description, "due_at": as_utc(t.due_at), "duration_minutes": t.duration_minutes, "kind": getattr(t, "kind", "study"), "completed": t.completed, "course_id": t.course_id} for t in tasks]
+
+
+@router.get("/api/planner/recommendations")
+def get_planner_recommendations(user: CurrentUser, db: Db, course_id: int | None = None) -> dict[str, Any]:
+    check_course(db, user.id, course_id)
+    return planner_recommendations(db, user.id, course_id)
 
 
 @router.post("/api/planner/tasks", status_code=201)
 def create_task(payload: TaskRequest, user: CurrentUser, db: Db) -> dict[str, Any]:
     check_course(db, user.id, payload.course_id)
-    task = PlannerTask(owner_id=user.id, title=payload.title.strip(), description=payload.description, due_at=payload.due_at, duration_minutes=payload.duration_minutes, course_id=payload.course_id)
+    task = PlannerTask(owner_id=user.id, title=payload.title.strip(), description=payload.description, due_at=payload.due_at, duration_minutes=payload.duration_minutes, course_id=payload.course_id, kind=payload.kind)
     db.add(task)
     db.commit()
     db.refresh(task)
-    return {"id": task.id, "title": task.title, "description": task.description, "due_at": as_utc(task.due_at), "duration_minutes": task.duration_minutes, "completed": task.completed, "course_id": task.course_id}
+    return {"id": task.id, "title": task.title, "description": task.description, "due_at": as_utc(task.due_at), "duration_minutes": task.duration_minutes, "kind": task.kind, "completed": task.completed, "course_id": task.course_id}
 
 
 @router.patch("/api/planner/tasks/{task_id}")
@@ -1205,6 +1252,20 @@ def list_materials(user: CurrentUser, db: Db, course_id: int | None = None) -> l
         query = query.where(Material.course_id == course_id)
     rows = db.scalars(query.order_by(Material.created_at.desc())).all()
     return [{"id": row.id, "filename": row.filename, "content_type": row.content_type, "byte_size": row.byte_size, "created_at": row.created_at} for row in rows]
+
+
+@router.get("/api/materials/search")
+def search_course_materials(
+    user: CurrentUser,
+    db: Db,
+    q: Annotated[str, Query(min_length=1, max_length=200)],
+    course_id: int | None = None,
+) -> dict[str, Any]:
+    check_course(db, user.id, course_id)
+    query = q.strip()
+    if not query:
+        raise HTTPException(status_code=422, detail="Search query must not be empty")
+    return {"query": query, "results": search_materials(db, user.id, query, course_id)}
 
 
 @router.post("/api/materials", status_code=201)
@@ -1404,6 +1465,30 @@ async def transcribe_audio(user: CurrentUser, file: UploadFile = File(...)) -> d
     if not isinstance(text, str) or not text.strip():
         raise HTTPException(status_code=502, detail="Transcription provider returned empty text")
     return {"transcription": text.strip()}
+
+
+@router.get("/api/resources/recommendations")
+def get_resource_recommendations(user: CurrentUser, db: Db, course_id: int | None = None) -> dict[str, Any]:
+    check_course(db, user.id, course_id)
+    return {"recommendations": recommend_resources(db, user.id, course_id)}
+
+
+@router.get("/api/explainers")
+def list_explainers(user: CurrentUser) -> dict[str, Any]:
+    return {
+        "explainers": [
+            {"id": item["id"], "concept": item["concept"], "title": item["title"], "widget": item["widget"]}
+            for item in EXPLAINERS.values()
+        ]
+    }
+
+
+@router.get("/api/explainers/{explainer_id}")
+def get_explainer(explainer_id: str, user: CurrentUser) -> dict[str, Any]:
+    explainer = EXPLAINERS.get(explainer_id)
+    if explainer is None:
+        raise HTTPException(status_code=404, detail="Explainer not found")
+    return explainer
 
 
 @router.get("/api/settings")

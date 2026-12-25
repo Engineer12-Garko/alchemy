@@ -53,6 +53,7 @@ export default function DiagnosisAndGaps() {
   const [placementResult, setPlacementResult] = useState<PlacementResult | null>(null)
   const [placementBusy, setPlacementBusy] = useState(false)
   const [placementSessionId, setPlacementSessionId] = useState('')
+  const [placementIndex, setPlacementIndex] = useState(0)
   const [recommendations, setRecommendations] = useState<ResourceRecommendation[]>([])
   const [explainer, setExplainer] = useState<ExplainerData | null>(null)
 
@@ -88,6 +89,7 @@ export default function DiagnosisAndGaps() {
         setPlacementQuestions(data.questions)
         setPlacementAnswers({})
         setPlacementResult(null)
+        setPlacementIndex(0)
       })
       .catch((reason: unknown) => { if (active) setModuleError(reason instanceof Error ? reason.message : 'Unable to load placement questions') })
     return () => { active = false }
@@ -131,6 +133,7 @@ export default function DiagnosisAndGaps() {
       setPlacementQuestions(data.questions)
       setPlacementAnswers({})
       setPlacementResult(null)
+      setPlacementIndex(0)
     } catch (reason) {
       setModuleError(reason instanceof Error ? reason.message : 'Unable to start a new placement session')
     } finally {
@@ -200,69 +203,84 @@ export default function DiagnosisAndGaps() {
   }
 
   const currentStep = module?.steps.find((step) => !completedSteps.includes(step.id))
+  const currentPlacement = placementQuestions[placementIndex]
+  const currentAnswer = currentPlacement ? (placementAnswers[currentPlacement.question_id] ?? '') : ''
 
   if (!courseId) {
     return (
-      <div className="diagnosis-gaps">
-        <header className="diagnosis-page-heading"><h1>Diagnosis</h1><p>Select a course in the sidebar to start placement.</p></header>
+      <div className="page diagnosis-gaps">
+        <header className="page-header"><div><p className="page-kicker">Diagnosis</p><h1>Diagnosis</h1><p className="page-lead">Select a course in the sidebar to start placement.</p></div></header>
       </div>
     )
   }
 
   return (
-    <div className="diagnosis-gaps">
-      <header className="diagnosis-page-heading"><h1>Diagnosis</h1><p>Start with a short placement check, then review gaps.</p></header>
-      <div className="diagnosis-tabs" role="tablist" aria-label="Diagnosis views">
+    <div className="page diagnosis-gaps">
+      <header className="page-header">
+        <div>
+          <p className="page-kicker">Diagnosis</p>
+          <h1>Find the next gap</h1>
+          <p className="page-lead">A short placement check, then a clear picture of strengths and gaps.</p>
+        </div>
+      </header>
+      <div className="tabs" role="tablist" aria-label="Diagnosis views">
         <button aria-selected={tab === 'placement'} onClick={() => setTab('placement')} role="tab" type="button">Placement</button>
         <button aria-selected={tab === 'gaps'} onClick={() => setTab('gaps')} role="tab" type="button">Gaps</button>
         <button aria-selected={tab === 'study'} onClick={() => setTab('study')} role="tab" type="button">Study method</button>
       </div>
 
       {tab === 'placement' && (
-        <section aria-label="Placement diagnosis" className="diagnosis-live-module">
+        <section aria-label="Placement diagnosis" className="surface-card placement-flow">
+          <div className="quiz-progress" aria-hidden="true"><span style={{ width: `${placementQuestions.length ? ((placementIndex + (placementResult ? 1 : 0)) / placementQuestions.length) * 100 : 8}%` }} /></div>
           <h2>Unaided placement check</h2>
           <p>Answer without hints. Results stay on this course.</p>
-          {placementQuestions.length === 0 ? <p>Loading placement questions…</p> : (
-            <form className="diagnosis-method-form" onSubmit={(event) => void submitPlacement(event)}>
-              {placementQuestions.map((question) => (
-                <label key={question.question_id}>
-                  {question.prompt}
-                  <input
-                    onChange={(event) => setPlacementAnswers((current) => ({ ...current, [question.question_id]: event.target.value }))}
-                    required
-                    value={placementAnswers[question.question_id] ?? ''}
-                  />
-                </label>
-              ))}
-              <button disabled={placementBusy || !placementSessionId || placementQuestions.some((question) => !(placementAnswers[question.question_id] ?? '').trim())} type="submit">
-                {placementBusy ? 'Checking…' : 'Submit placement check'}
-              </button>
+          {placementQuestions.length === 0 ? <p>Loading placement questions…</p> : !placementResult && currentPlacement ? (
+            <form className="placement-step" onSubmit={(event) => {
+              event.preventDefault()
+              if (placementIndex < placementQuestions.length - 1) setPlacementIndex((index) => index + 1)
+              else void submitPlacement(event)
+            }}>
+              <p className="chip">{currentPlacement.concept} · Question {placementIndex + 1} of {placementQuestions.length}</p>
+              <label>
+                {currentPlacement.prompt}
+                <input
+                  onChange={(event) => setPlacementAnswers((current) => ({ ...current, [currentPlacement.question_id]: event.target.value }))}
+                  required
+                  value={currentAnswer}
+                />
+              </label>
+              <div className="placement-actions">
+                <button className="btn-secondary" disabled={placementIndex === 0} onClick={() => setPlacementIndex((index) => Math.max(0, index - 1))} type="button">Back</button>
+                <button className="btn-primary" disabled={placementBusy || !placementSessionId || !currentAnswer.trim()} type="submit">
+                  {placementIndex < placementQuestions.length - 1 ? 'Continue' : placementBusy ? 'Checking…' : 'Submit placement check'}
+                </button>
+              </div>
             </form>
-          )}
+          ) : null}
           {placementResult && (
-            <div className="diagnosis-solution">
+            <div className="placement-result">
               <h3>Placement result: {placementResult.average_score}%</h3>
               <p>Strengths: {placementResult.strengths.join(', ') || 'None identified yet'}.</p>
               <p>Gaps to review: {placementResult.gaps.join(', ') || 'None identified at this level'}.</p>
-              <button disabled={placementBusy} onClick={() => void startNewPlacement()} type="button">Start new placement attempt</button>
+              <button className="btn-primary" disabled={placementBusy} onClick={() => void startNewPlacement()} type="button">Start new placement attempt</button>
             </div>
           )}
         </section>
       )}
 
       {tab === 'gaps' && (
-        <section aria-label="Saved learner diagnosis" className="diagnosis-live-summary">
+        <section aria-label="Saved learner diagnosis" className="surface-card">
           <div className="diagnosis-summary-heading"><div><strong>Diagnostic summary</strong><p>Calculated from your saved attempts.</p></div><Link to="/quiz">Practice</Link></div>
-          {diagnosisError && <p role="alert">{diagnosisError}</p>}
+          {diagnosisError && <p className="error-banner" role="alert">{diagnosisError}</p>}
           {!diagnosis && !diagnosisError && <p>Loading diagnostic results…</p>}
           {diagnosis && <>
-            {diagnosis.concepts.length === 0 ? <p className="diagnosis-empty">No concept-level evidence yet. Complete placement or a quiz first.</p> : diagnosis.concepts.map((item) => <article className="diagnosis-concept" key={item.concept}><div><strong>{item.concept}</strong><small>{item.attempts} event(s) · {item.errors} incorrect</small></div><b>{item.mastery === null ? 'Not scored' : `${item.mastery}%`}</b><span>{item.status.replaceAll('_', ' ')}</span></article>)}
+            {diagnosis.concepts.length === 0 ? <p className="empty-state">No concept-level evidence yet. Complete placement or a quiz first.</p> : diagnosis.concepts.map((item) => <article className="diagnosis-concept" key={item.concept}><div><strong>{item.concept}</strong><small>{item.attempts} event(s) · {item.errors} incorrect</small></div><b>{item.mastery === null ? 'Not scored' : `${item.mastery}%`}</b><span>{item.status.replaceAll('_', ' ')}</span></article>)}
           </>}
           {recommendations.length > 0 && (
             <div className="diagnosis-resources">
               <h3>Recommended resources</h3>
               {recommendations.map((item) => (
-                <article key={item.id}>
+                <article className="resource-card" key={item.id}>
                   <strong>{item.title}</strong>
                   <small>{item.kind} · {item.concept}</small>
                   <p>{item.reason}</p>
@@ -277,23 +295,23 @@ export default function DiagnosisAndGaps() {
       {tab === 'study' && (
         <>
           {explainer && <ConceptExplainer explainer={explainer} />}
-          <section aria-label="Adaptive study method" className="diagnosis-live-module">
+          <section aria-label="Adaptive study method" className="surface-card">
             <h2>Choose a study method</h2>
             <form className="diagnosis-method-form" onSubmit={(event) => void startMethodModule(event)}>
               <label>Concept or topic<input onChange={(event) => setConcept(event.target.value)} placeholder="e.g. multivariable chain rule" required value={concept} /></label>
               <label>Confidence <span>{Math.round(confidence * 100)}%</span><input max="1" min="0" onChange={(event) => setConfidence(Number(event.target.value))} step="0.05" type="range" value={confidence} /></label>
               <label>Recent difficulty (optional)<input onChange={(event) => setRecentError(event.target.value)} placeholder="e.g. missed a dependency branch" value={recentError} /></label>
-              <button disabled={moduleBusy || !concept.trim()} type="submit">{moduleBusy ? 'Selecting method…' : 'Start method'}</button>
+              <button className="btn-primary" disabled={moduleBusy || !concept.trim()} type="submit">{moduleBusy ? 'Selecting method…' : 'Start method'}</button>
             </form>
             {module && <article className="diagnosis-module-session"><h3>{module.method.replaceAll('_', ' ')}</h3><p>{module.rationale}</p><ol>{module.steps.map((step) => <li className={completedSteps.includes(step.id) ? 'is-complete' : ''} key={step.id}>{step.title}{completedSteps.includes(step.id) ? ' · Attempt submitted' : ''}</li>)}</ol>
-              {currentStep && <div className="diagnosis-step-entry"><label htmlFor="study-step-attempt">Your attempt for: {currentStep.title}</label><textarea id="study-step-attempt" onChange={(event) => setStepAttempt(event.target.value)} value={stepAttempt} /><button disabled={moduleBusy || !stepAttempt.trim()} onClick={() => void submitMethodStep(currentStep)} type="button">{moduleBusy ? 'Saving…' : 'Submit attempt'}</button></div>}
-              {hasAttempt && <button disabled={moduleBusy} onClick={() => void revealSolution()} type="button">{moduleBusy ? 'Loading…' : 'Reveal worked solution'}</button>}
+              {currentStep && <div className="diagnosis-step-entry"><label htmlFor="study-step-attempt">Your attempt for: {currentStep.title}</label><textarea id="study-step-attempt" onChange={(event) => setStepAttempt(event.target.value)} value={stepAttempt} /><button className="btn-primary" disabled={moduleBusy || !stepAttempt.trim()} onClick={() => void submitMethodStep(currentStep)} type="button">{moduleBusy ? 'Saving…' : 'Submit attempt'}</button></div>}
+              {hasAttempt && <button className="btn-secondary" disabled={moduleBusy} onClick={() => void revealSolution()} type="button">{moduleBusy ? 'Loading…' : 'Reveal worked solution'}</button>}
               {moduleSolution && <div className="diagnosis-solution"><h3>Worked solution</h3><p>{moduleSolution}</p></div>}
             </article>}
           </section>
         </>
       )}
-      {moduleError && <p className="diagnosis-module-error" role="alert">{moduleError}</p>}
+      {moduleError && <p className="error-banner" role="alert">{moduleError}</p>}
     </div>
   )
 }

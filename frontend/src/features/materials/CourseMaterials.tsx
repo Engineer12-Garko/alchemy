@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import './course-materials.css'
-import '../../features/assessment/diagnostic-review.css'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useNavigate, useOutletContext } from 'react-router-dom'
+import Icon from '../../components/Icon'
+import RichText from '../../components/RichText'
 import { apiRequest } from '../../services/api_client'
-import { useOutletContext } from 'react-router-dom'
+import './course-materials.css'
 
 interface MaterialRecord { id: number; filename: string; content_type: string; byte_size: number; created_at: string }
 interface SearchHit { id: number; filename: string; snippet: string; score: number }
@@ -14,8 +14,10 @@ const suggestedPrompts = [
   'What should I review first to understand this material?',
 ]
 
-function Icon({ children, className = '' }: { children: string; className?: string }) {
-  return <span aria-hidden="true" className={`material-symbols-outlined ${className}`}>{children}</span>
+function highlightSnippet(snippet: string, query: string) {
+  if (!query.trim()) return snippet
+  const parts = snippet.split(new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig'))
+  return parts.map((part, index) => part.toLowerCase() === query.toLowerCase() ? <mark key={`${index}-${part}`}>{part}</mark> : part)
 }
 
 function CourseMaterials() {
@@ -36,8 +38,9 @@ function CourseMaterials() {
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState('')
   const [uploadedFile, setUploadedFile] = useState('')
+  const [dragging, setDragging] = useState(false)
+  const [studioOpen, setStudioOpen] = useState(false)
   const uploadRef = useRef<HTMLInputElement>(null)
-  const slideRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     let active = true
@@ -131,8 +134,8 @@ function CourseMaterials() {
   }
 
   const searchLibrary = async () => {
-    const query = libraryQuery.trim()
-    if (!query) {
+    const nextQuery = libraryQuery.trim()
+    if (!nextQuery) {
       setSearchHits([])
       setSearched(false)
       return
@@ -140,7 +143,7 @@ function CourseMaterials() {
     setSearchError('')
     try {
       const result = await apiRequest<{ results: SearchHit[] }>(
-        `/materials/search?q=${encodeURIComponent(query)}${courseId ? `&course_id=${courseId}` : ''}`,
+        `/materials/search?q=${encodeURIComponent(nextQuery)}${courseId ? `&course_id=${courseId}` : ''}`,
       )
       setSearchHits(result.results)
       setSearched(true)
@@ -163,140 +166,147 @@ function CourseMaterials() {
     }
   }
 
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    setDragging(false)
+    const file = event.dataTransfer.files[0]
+    if (file) void uploadMaterial(file)
+  }
+
   return (
-    <div className="materials-main-content">
-        <div className="materials-main">
-          <nav aria-label="Breadcrumb" className="materials-breadcrumb">
-            <span>Learning Resources</span><Icon>chevron_right</Icon>
-            <strong>Course Materials</strong>
-          </nav>
-
-          <section className="materials-heading">
-            <div>
-              <h1>Materials</h1>
-              <p>Upload a source, then search your library for the passage you need.</p>
-              <form className="materials-library-search" onSubmit={(event) => { event.preventDefault(); void searchLibrary() }}>
-                <label htmlFor="library-search">Search uploaded materials</label>
-                <input id="library-search" onChange={(event) => setLibraryQuery(event.target.value)} placeholder="Search keywords across your files" value={libraryQuery} />
-                <button type="submit">Search</button>
-              </form>
-              {searchError && <p role="alert">{searchError}</p>}
-              {searched && searchHits.length === 0 && <p className="materials-filter-note">No uploaded materials matched that search.</p>}
-              {searchHits.length > 0 && <ul className="materials-search-hits">{searchHits.map((hit) => <li key={hit.id}><button onClick={() => void selectMaterial(hit.id)} type="button"><strong>{hit.filename}</strong><span>{hit.snippet}</span></button></li>)}</ul>}
-            </div>
-            <div className="materials-heading__actions">
-              <button className="materials-secondary-button" onClick={() => {
-                document.getElementById('topic-outline')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }} type="button"><Icon>folder_copy</Icon>Browse uploaded sources</button>
-              <button className="materials-primary-button" onClick={() => uploadRef.current?.click()} type="button"><Icon>upload_file</Icon>Upload Material</button>
-              <input
-                accept=".pdf,.txt,.md,.csv"
-                aria-label="Upload course material"
-                className="visually-hidden"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file) void uploadMaterial(file)
-                  event.target.value = ''
-                }}
-                ref={uploadRef}
-                type="file"
-              />
-            </div>
-          </section>
-
-          <div className="materials-grid">
-            <section aria-label="Uploaded document viewer" className="materials-left" ref={slideRef}>
-              <article className="viewer-card panel">
-                <div className="viewer-heading">
-                  <span className="viewer-file-icon"><Icon>picture_as_pdf</Icon></span>
-                  <div className="viewer-heading__file">
-                    <div className="viewer-heading__title">
-                      <strong>{uploadedFile || 'No material selected'}</strong>
-                      <span className="ocr-pill">{selectedMaterialText ? `${selectedMaterialText.length.toLocaleString()} characters extracted` : 'Upload a document to view its text'}</span>
-                    </div>
-                    <small>Stored in your account · {materials.length} uploaded source(s)</small>
-                  </div>
-                  <div className="viewer-controls">
-                    <button aria-label="Decrease text size" disabled={zoom <= 70} onClick={() => setZoom((current) => Math.max(70, current - 10))} type="button"><Icon>zoom_out</Icon></button>
-                    <span>{zoom}%</span>
-                    <button aria-label="Increase text size" disabled={zoom >= 140} onClick={() => setZoom((current) => Math.min(140, current + 10))} type="button"><Icon>zoom_in</Icon></button>
-                  </div>
-                </div>
-
-                <div className="slide-search"><label><Icon>search</Icon><input aria-label="Search extracted document text" onChange={(event) => setDocumentSearch(event.target.value)} placeholder="Search within this document" value={documentSearch} /></label><span>{documentSearch && selectedMaterialText ? `${selectedMaterialText.toLowerCase().split(documentSearch.toLowerCase()).length - 1} match(es)` : 'Text extraction'}</span></div>
-
-                {selectedMaterialText ? <article className="slide-stage uploaded-material-text" aria-label={`Extracted text from ${uploadedFile}`} style={{ zoom: zoom / 100 }}>
-                  <div className="slide-title"><h2>{uploadedFile}</h2><p>Extracted document text · {selectedMaterialText.length.toLocaleString()} characters</p></div>
-                  <pre>{documentSearch ? selectedMaterialText.split(new RegExp(`(${documentSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig')).map((part, index) => part.toLowerCase() === documentSearch.toLowerCase() ? <mark key={`${index}-${part}`}>{part}</mark> : part) : selectedMaterialText}</pre>
-                  <div className="slide-footer"><span>Extracted text for {uploadedFile}</span><span><button onClick={() => void copyExtractedText()} type="button"><Icon>content_copy</Icon>Copy Text</button><button onClick={downloadNotes} type="button"><Icon>download</Icon>Export Text</button></span></div>
-                </article> : <div className="slide-stage upload-empty-state"><Icon>upload_file</Icon><strong>{materials.length ? 'Select a source to read its extracted text' : 'No materials uploaded yet'}</strong><p>Upload a PDF, TXT, Markdown, or CSV file to make its text available here and to the tutor.</p><button disabled={busy} onClick={() => uploadRef.current?.click()} type="button">{busy ? 'Uploading…' : 'Upload a document'}</button></div>}
-
-                <div className="document-actions">
-                  <button className="document-action document-action--primary" onClick={() => navigateTo('/ai-tutor')} type="button"><Icon>neurology</Icon>Ask AI Tutor</button>
-                  <button className="document-action" onClick={() => navigateTo('/quiz')} type="button"><Icon>quiz</Icon>Practice a question</button>
-                  <button className="document-action" onClick={() => navigateTo('/ai-tutor')} type="button"><Icon>draw</Icon>Discuss this text</button>
-                  <button className="document-action" onClick={() => navigateTo('/progress')} type="button"><Icon>bookmark_add</Icon>Review schedule</button>
-                </div>
-
-                <div className="associated-assets">
-                  <div className="associated-assets__heading"><span>Uploaded Sources</span><span>{materials.length} file(s)</span></div>
-                  <div className="asset-list">
-                    {materials.map((item) => <button aria-pressed={selectedMaterialId === item.id} className={`asset-item${selectedMaterialId === item.id ? ' asset-item--new' : ''}`} key={item.id} onClick={() => void selectMaterial(item.id)} type="button"><Icon>description</Icon><span><strong>{item.filename}</strong><small>{(item.byte_size / 1024).toFixed(1)} KB · {new Date(item.created_at).toLocaleDateString()}</small></span></button>)}
-                    {materials.length === 0 && <p className="materials-filter-note">Uploaded files will appear here.</p>}
-                  </div>
-                </div>
-              </article>
-            </section>
-
-            <section aria-label="Extracted course intelligence" className="materials-right">
-              <article className="outline-card panel" id="topic-outline">
-                <div className="materials-card-title"><span><Icon>folder_copy</Icon><h2>Uploaded source text</h2></span><small>{selectedMaterialText.length.toLocaleString()} chars</small></div>
-                <p className="materials-card-intro">{uploadedFile || 'Select an uploaded file'} · content extracted from your own source.</p>
-                {selectedMaterialText ? <pre className="source-text-preview">{selectedMaterialText.slice(0, 1800)}{selectedMaterialText.length > 1800 ? '…' : ''}</pre> : <p className="materials-filter-note">Select a source above to inspect its extracted text.</p>}
-              </article>
-
-              <article className="query-card panel">
-                <div className="materials-card-title"><span><Icon>psychology_alt</Icon><h2>Document Query Studio</h2></span><small>Socratic Lens</small></div>
-                <p className="materials-card-intro">Ask about the selected uploaded source. The tutor receives that source text as context.</p>
-                <div className="suggested-prompts">
-                  <strong>Suggested High-Yield Prompts:</strong>
-                  {suggestedPrompts.map((prompt) => (
-                    <button key={prompt} onClick={() => setQuery(prompt)} type="button"><Icon>auto_awesome</Icon><span>{prompt}</span></button>
-                  ))}
-                </div>
-                {materialError && <p className="materials-filter-note" role="alert">{materialError}</p>}
-                {materials.length > 0 && <label className="materials-filter-note">Ground answers in an uploaded source: <select onChange={(event) => void selectMaterial(event.target.value ? Number(event.target.value) : null)} value={selectedMaterialId ?? ''}><option value="">No source selected</option>{materials.map((item) => <option key={item.id} value={item.id}>{item.filename}</option>)}</select></label>}
-                {submittedQuestion && (
-                  <div aria-live="polite" className="grounded-answer">
-                    <strong><Icon>auto_awesome</Icon>Grounded response</strong>
-                    <p>{submittedQuestion}</p>
-                    <small>{selectedMaterialId ? `Source: ${materials.find((item) => item.id === selectedMaterialId)?.filename ?? 'uploaded material'}` : 'Answer generated by the configured AI tutor; no uploaded source was selected.'}</small>
-                  </div>
-                )}
-                <div className="query-compose">
-                  <textarea aria-label="Ask a question about your uploaded material" onChange={(event) => setQuery(event.target.value)} placeholder="Ask a question about the selected document..." rows={3} value={query} />
-                  <div className="query-compose__tools"><button aria-label="Use voice input in tutor workspace" onClick={() => navigateTo('/ai-tutor')} type="button"><Icon>mic</Icon></button><button aria-label="Attach a file" onClick={() => uploadRef.current?.click()} type="button"><Icon>attachment</Icon></button></div>
-                </div>
-                <div className="query-submit-row">
-                  <span><Icon>menu_book</Icon>{selectedMaterialId ? `Source: ${uploadedFile}` : 'Select a source above to ground your question'}</span>
-                  <button disabled={busy} onClick={() => void submitQuestion()} type="button">{busy ? 'Working…' : 'Submit to Socratic Tutor'}<Icon>arrow_forward</Icon></button>
-                </div>
-              </article>
-
-              <article className="drill-card panel" id="adaptive-drill">
-                <div className="materials-card-title"><span><Icon>fitness_center</Icon><h2>Practice with your course material</h2></span></div>
-                <p className="materials-card-intro">Open the assessment area to try the built-in question or generate a new question with your configured AI provider.</p>
-                <button className="start-quiz" onClick={() => navigateTo('/quiz')} type="button"><Icon>quiz</Icon>Open Practice &amp; Quizzes</button>
-              </article>
-            </section>
-          </div>
-
-          <footer className="integrity-footer">
-            <span className="integrity-footer__icon"><Icon>verified_user</Icon></span>
-            <span className="integrity-footer__copy"><strong>Source handling</strong><small>Uploaded text is supplied to the tutor when a source is selected. Check generated guidance against your course materials.</small></span>
-            <span className="integrity-footer__actions"><button onClick={() => document.querySelector('.materials-left')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} type="button">View extracted materials</button><button onClick={downloadNotes} type="button">Export Slide Notes</button></span>
-          </footer>
+    <div className="page materials-page">
+      <header className="page-header">
+        <div>
+          <p className="page-kicker">Materials</p>
+          <h1>Study studio</h1>
+          <p className="page-lead">Upload sources, search your library, and ask questions grounded in the selected document.</p>
         </div>
+        <button className="btn-primary" onClick={() => uploadRef.current?.click()} type="button">Upload material</button>
+        <input
+          accept=".pdf,.txt,.md,.csv"
+          aria-label="Upload course material"
+          className="visually-hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            if (file) void uploadMaterial(file)
+            event.target.value = ''
+          }}
+          ref={uploadRef}
+          type="file"
+        />
+      </header>
+
+      <div
+        className={`materials-dropzone${dragging ? ' is-dragging' : ''}`}
+        onDragLeave={() => setDragging(false)}
+        onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
+        onDrop={onDrop}
+      >
+        <Icon name="upload_file" />
+        <div>
+          <strong>Drop a PDF, TXT, Markdown, or CSV file</strong>
+          <p>Or use Upload material. Extracted text becomes available to search and the tutor.</p>
+        </div>
+      </div>
+
+      <form className="materials-search" onSubmit={(event) => { event.preventDefault(); void searchLibrary() }}>
+        <label htmlFor="library-search">Search uploaded materials</label>
+        <div>
+          <input id="library-search" onChange={(event) => setLibraryQuery(event.target.value)} placeholder="Search keywords across your files" value={libraryQuery} />
+          <button className="btn-secondary" type="submit">Search</button>
+        </div>
+      </form>
+      {searchError && <p className="error-banner" role="alert">{searchError}</p>}
+      {searched && searchHits.length === 0 && <p className="muted">No uploaded materials matched that search.</p>}
+      {searchHits.length > 0 && (
+        <ul className="materials-search-hits">
+          {searchHits.map((hit) => (
+            <li key={hit.id}>
+              <button onClick={() => void selectMaterial(hit.id)} type="button">
+                <strong>{hit.filename}</strong>
+                <span>{highlightSnippet(hit.snippet, libraryQuery)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {materialError && <p className="error-banner" role="alert">{materialError}</p>}
+
+      <div className="materials-studio">
+        <aside className="surface-card materials-sources">
+          <div className="materials-sources__heading">
+            <h2>Sources</h2>
+            <span>{materials.length}</span>
+          </div>
+          {materials.length === 0 && <p className="muted">Uploaded files will appear here.</p>}
+          {materials.map((item) => (
+            <button aria-pressed={selectedMaterialId === item.id} className={`source-row${selectedMaterialId === item.id ? ' is-active' : ''}`} key={item.id} onClick={() => void selectMaterial(item.id)} type="button">
+              <Icon name="description" />
+              <span>
+                <strong>{item.filename}</strong>
+                <small>{(item.byte_size / 1024).toFixed(1)} KB · {new Date(item.created_at).toLocaleDateString()}</small>
+              </span>
+            </button>
+          ))}
+        </aside>
+
+        <section className="surface-card materials-viewer">
+          <div className="materials-viewer__heading">
+            <div>
+              <h2>{uploadedFile || 'No material selected'}</h2>
+              <p>{selectedMaterialText ? `${selectedMaterialText.length.toLocaleString()} characters extracted` : 'Upload a document to view its text'}</p>
+            </div>
+            <div className="viewer-controls">
+              <button aria-label="Decrease text size" className="icon-btn" disabled={zoom <= 70} onClick={() => setZoom((current) => Math.max(70, current - 10))} type="button"><Icon name="zoom_out" /></button>
+              <span>{zoom}%</span>
+              <button aria-label="Increase text size" className="icon-btn" disabled={zoom >= 140} onClick={() => setZoom((current) => Math.min(140, current + 10))} type="button"><Icon name="zoom_in" /></button>
+            </div>
+          </div>
+          <label className="viewer-search">
+            Search within this document
+            <input aria-label="Search extracted document text" onChange={(event) => setDocumentSearch(event.target.value)} placeholder="Find a passage" value={documentSearch} />
+          </label>
+          {selectedMaterialText ? (
+            <article className="extracted-text" style={{ fontSize: `${zoom}%` }}>
+              <pre>{documentSearch ? selectedMaterialText.split(new RegExp(`(${documentSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig')).map((part, index) => part.toLowerCase() === documentSearch.toLowerCase() ? <mark key={`${index}-${part}`}>{part}</mark> : part) : selectedMaterialText}</pre>
+            </article>
+          ) : (
+            <div className="empty-state">
+              <strong>{materials.length ? 'Select a source to read its extracted text' : 'No materials uploaded yet'}</strong>
+              <span>Upload a PDF, TXT, Markdown, or CSV file to make its text available here and to the tutor.</span>
+            </div>
+          )}
+          <div className="materials-viewer__actions">
+            <button className="btn-secondary" onClick={() => void copyExtractedText()} type="button">Copy text</button>
+            <button className="btn-secondary" onClick={downloadNotes} type="button">Export text</button>
+            <button className="btn-primary" onClick={() => setStudioOpen(true)} type="button">Ask about this source</button>
+            <button className="btn-ghost" onClick={() => navigateTo('/ai-tutor')} type="button">Open tutor</button>
+          </div>
+        </section>
+      </div>
+
+      {studioOpen && (
+        <div className="modal-backdrop" onClick={() => setStudioOpen(false)} role="presentation">
+          <section aria-labelledby="studio-title" aria-modal="true" className="tool-dialog" onClick={(event) => event.stopPropagation()} role="dialog">
+            <div className="dialog-heading">
+              <h2 id="studio-title">Ask about this source</h2>
+              <button aria-label="Close study studio" className="icon-btn" onClick={() => setStudioOpen(false)} type="button"><Icon name="close" /></button>
+            </div>
+            <div className="suggested-prompts">
+              {suggestedPrompts.map((prompt) => (
+                <button key={prompt} onClick={() => setQuery(prompt)} type="button">{prompt}</button>
+              ))}
+            </div>
+            {submittedQuestion && <div className="grounded-answer"><RichText text={submittedQuestion} /></div>}
+            <label>
+              Question
+              <textarea aria-label="Ask a question about your uploaded material" onChange={(event) => setQuery(event.target.value)} placeholder="Ask a question about the selected document..." rows={3} value={query} />
+            </label>
+            <button className="btn-primary" disabled={busy} onClick={() => void submitQuestion()} type="button">{busy ? 'Working…' : 'Ask tutor'}</button>
+          </section>
+        </div>
+      )}
       {toast && <div aria-live="polite" className="toast">{toast}</div>}
     </div>
   )

@@ -1,15 +1,16 @@
 .concept-explainer {
   display: grid;
   gap: 16px;
+  margin-bottom: 16px;
   padding: 20px;
-  border: 1px solid var(--border-card, #e1e8e5);
+  border: 1px solid var(--border);
   border-radius: 16px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .concept-explainer__eyebrow {
   margin: 0;
-  color: var(--text-muted, #55645f);
+  color: var(--text-muted);
   font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -26,18 +27,18 @@
 }
 
 .concept-explainer__graph line {
-  stroke: #0b5d4e;
+  stroke: var(--brand);
   stroke-width: 2;
 }
 
 .concept-explainer__graph circle {
-  fill: #e4f1ed;
-  stroke: #0b5d4e;
+  fill: var(--brand-tint);
+  stroke: var(--brand);
 }
 
 .concept-explainer__graph text {
   font-size: 10px;
-  fill: #14201c;
+  fill: var(--text);
 }
 
 .concept-explainer__slider,
@@ -54,11 +55,11 @@
 .concept-explainer__steps li {
   padding: 10px 12px;
   border-radius: 10px;
-  background: #f7f9f8;
+  background: var(--bg-elevated);
 }
 
 .concept-explainer__steps li.is-active {
-  background: #e4f1ed;
+  background: var(--brand-tint);
 }
 
 .concept-explainer__nav,
@@ -68,13 +69,12 @@
 }
 
 .concept-explainer button {
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid #d5dedb;
+  border: 1px solid var(--border);
   border-radius: 10px;
-  background: #fff;
-  color: #14201c;
-  cursor: pointer;
+  background: var(--surface);
+  color: var(--text);
 }
 
 .concept-explainer button:disabled {
@@ -83,5 +83,5 @@
 }
 
 .concept-explainer input[type='range'] {
-  accent-color: #0b5d4e;
+  accent-color: var(--brand);
 }

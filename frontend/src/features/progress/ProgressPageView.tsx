@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { apiRequest } from '../../services/api_client'
 import { useOutletContext } from 'react-router-dom'
+import { apiRequest } from '../../services/api_client'
 import '../planner/workspace-pages.css'
 
 interface ConceptMastery { concept: string; score: number; attempts: number }
@@ -21,7 +21,9 @@ export default function ProgressPageView() {
   const [data, setData] = useState<ProgressState | null>(null)
   const [reviews, setReviews] = useState<ScheduledReview[]>([])
   const [error, setError] = useState('')
+  const [tab, setTab] = useState<'reviews' | 'mastery'>('reviews')
   const [reviewAttemptIds, setReviewAttemptIds] = useState<Record<string, string>>({})
+  const [now] = useState(() => Date.now())
   useEffect(() => {
     let active = true
     const courseQuery = courseId ? `?course_id=${courseId}` : ''
@@ -55,12 +57,67 @@ export default function ProgressPageView() {
     }
   }
 
-  return <main className="workspace-page"><header><h1>Progress</h1><p>Review due concepts first. Mastery details stay one click away.</p></header>
-    {error && <p className="workspace-error" role="alert">{error}</p>}
-    {!data && !error && <p>Loading your saved progress…</p>}
-    {data && <>
-      <section className="workspace-panel"><h2>Spaced reviews</h2>{reviews.length === 0 && <p className="workspace-empty">Quiz results create scheduled review cards automatically.</p>}{reviews.map((review) => <article className="mastery-row" key={review.id}><div><strong>{review.concept}</strong><small>{review.repetitions} prior review(s) · {review.interval_days}-day interval · due {new Date(review.due_at).toLocaleDateString()}</small></div><div aria-label={`Rate recall for ${review.concept}`} className="review-quality">{reviewRatings.map(({ score, label }) => <button aria-label={`${score}: ${label}`} key={score} onClick={() => void gradeReview(review.concept, score)} title={label} type="button"><span>{score}</span><small>{label}</small></button>)}</div></article>)}</section>
-      <details className="workspace-panel"><summary>Concept mastery</summary>{data.mastery.length === 0 && <p className="workspace-empty">No graded activity yet. Complete a quiz or spaced review to build your progress record.</p>}{data.mastery.map((item) => <article className="mastery-row" key={item.concept}><div><strong>{item.concept}</strong><small>{item.attempts} graded events</small></div><b>{item.score}%</b><i><span style={{ width: `${item.score}%` }} /></i></article>)}</details>
-    </>}
-  </main>
+  const due = reviews.filter((review) => new Date(review.due_at).getTime() <= now)
+
+  return (
+    <main className="page workspace-page">
+      <header className="page-header">
+        <div>
+          <p className="page-kicker">Progress</p>
+          <h1>See what is sticking</h1>
+          <p className="page-lead">Review due concepts first. Mastery details stay one tab away.</p>
+        </div>
+      </header>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {!data && !error && <p>Loading your saved progress…</p>}
+      {data && (
+        <>
+          <section className="surface-card planner-hero">
+            <p className="page-kicker">Retention</p>
+            <h2>{due.length ? `${due.length} review${due.length === 1 ? '' : 's'} due now` : 'You are caught up'}</h2>
+            <p>{data.attempts} graded attempts recorded. {data.reviews_due} spaced review{data.reviews_due === 1 ? '' : 's'} currently due.</p>
+          </section>
+          <div className="tabs" role="tablist" aria-label="Progress views">
+            <button aria-selected={tab === 'reviews'} onClick={() => setTab('reviews')} role="tab" type="button">Reviews</button>
+            <button aria-selected={tab === 'mastery'} onClick={() => setTab('mastery')} role="tab" type="button">Mastery</button>
+          </div>
+          {tab === 'reviews' && (
+            <section className="surface-card">
+              <h2>Spaced reviews</h2>
+              {reviews.length === 0 && <p className="muted">Quiz results create scheduled review cards automatically.</p>}
+              {reviews.map((review) => (
+                <article className="mastery-row" key={review.id}>
+                  <div>
+                    <strong>{review.concept}</strong>
+                    <small>{review.repetitions} prior review(s) · {review.interval_days}-day interval · due {new Date(review.due_at).toLocaleDateString()}</small>
+                  </div>
+                  <div aria-label={`Rate recall for ${review.concept}`} className="review-quality">
+                    {reviewRatings.map(({ score, label }) => (
+                      <button aria-label={`${score}: ${label}`} key={score} onClick={() => void gradeReview(review.concept, score)} title={label} type="button">
+                        <span>{score}</span>
+                        <small>{label}</small>
+                      </button>
+                    ))}
+                  </div>
+                </article>
+              ))}
+            </section>
+          )}
+          {tab === 'mastery' && (
+            <section className="surface-card">
+              <h2>Concept mastery</h2>
+              {data.mastery.length === 0 && <p className="muted">No graded activity yet. Complete a quiz or spaced review to build your progress record.</p>}
+              {data.mastery.map((item) => (
+                <article className="mastery-row" key={item.concept}>
+                  <div><strong>{item.concept}</strong><small>{item.attempts} graded events</small></div>
+                  <b>{item.score}%</b>
+                  <i><span style={{ width: `${item.score}%` }} /></i>
+                </article>
+              ))}
+            </section>
+          )}
+        </>
+      )}
+    </main>
+  )
 }

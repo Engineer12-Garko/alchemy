@@ -64,6 +64,7 @@ def main() -> None:
             misconception_columns = {item["name"]: item["type"] for item in inspector.get_columns("misconception_logs")}
             mastery_course_integer = "course_id" in mastery_columns and "INT" in str(mastery_columns["course_id"]).upper()
             misconception_course_integer = "course_id" in misconception_columns and "INT" in str(misconception_columns["course_id"]).upper()
+            planner_columns = {item["name"] for item in inspector.get_columns("planner_tasks")} if "planner_tasks" in tables else set()
 
         scoped_indexes = {
             "uq_review_owner_course_concept", "uq_review_owner_unscoped_concept"
@@ -77,6 +78,7 @@ def main() -> None:
             and "course_id" in quiz_columns
             and mastery_course_integer
             and misconception_course_integer
+            and "kind" in planner_columns
         ):
             command.stamp(config, "head")
             return

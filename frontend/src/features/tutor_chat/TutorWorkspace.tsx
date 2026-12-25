@@ -240,15 +240,7 @@ function TutorWorkspace() {
 
   return (
     <div className="tutor-workspace">
-        <header className="topbar">
-          <span className="topbar-search-status"><Icon>neurology</Icon>Ask questions, select a source, and get a saved response</span>
-          <div className="topbar__actions">
-            <button aria-label="Study planner and due tasks" className="icon-button notification-button" onClick={() => navigateTo('/study-planner')} type="button"><Icon>notifications</Icon><i /></button>
-            <button aria-label="User profile settings" className="topbar__avatar" onClick={() => navigateTo('/settings')} type="button"><Icon>person</Icon></button>
-          </div>
-        </header>
-
-        <main className="main-content tutor-main">
+        <div className="tutor-main">
           <header className="tutor-course-header panel">
             <div className="tutor-course-header__identity">
               <span className="tutor-course-header__icon"><Icon>neurology</Icon></span>
@@ -361,7 +353,7 @@ function TutorWorkspace() {
               </section>
             </aside>
           </div>
-        </main>
+        </div>
       {notice && <div aria-live="polite" className="toast">{notice}</div>}
       {showSessionLog && (
         <div className="modal-backdrop" onClick={() => setShowSessionLog(false)} role="presentation">

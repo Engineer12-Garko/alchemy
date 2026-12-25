@@ -99,6 +99,8 @@ def main() -> int:
                     {"question_id": "chain_partial_x", "answer": "2x"},
                     {"question_id": "chain_partial_y", "answer": "2y"},
                     {"question_id": "chain_chain_rule", "answer": "2"},
+                    {"question_id": "limits_basic", "answer": "2"},
+                    {"question_id": "derivative_power", "answer": "3x^2"},
                 ]
             },
         )
@@ -121,6 +123,8 @@ def main() -> int:
                     {"question_id": "chain_partial_x", "answer": "2x"},
                     {"question_id": "chain_partial_y", "answer": "2y"},
                     {"question_id": "chain_chain_rule", "answer": "2"},
+                    {"question_id": "limits_basic", "answer": "2"},
+                    {"question_id": "derivative_power", "answer": "3x^2"},
                 ]
             },
         )

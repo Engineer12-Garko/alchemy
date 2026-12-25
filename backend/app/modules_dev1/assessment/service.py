@@ -120,8 +120,8 @@ class AssessmentEngine:
         )
 
         event = ReviewEvent(
-            user_id=submission.user_id,
-            course_id=submission.course_id,
+            user_id=submission.user_id or "unknown",
+            course_id=int(submission.course_id) if str(submission.course_id).isdigit() else None,
             concept_id=submission.concept_id,
             question_id=submission.question_id,
             is_correct=is_passed,
@@ -129,6 +129,7 @@ class AssessmentEngine:
             score_ratio=score_ratio,
             turnaround_seconds=submission.turnaround_seconds,
             misconception_tag=misconception_tag,
+            assistance_condition="unaided",
         )
 
         return AssessmentResult(

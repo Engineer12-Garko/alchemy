@@ -3,6 +3,37 @@
   padding: 20px 0;
 }
 
+.diagnosis-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.diagnosis-tabs button {
+  padding: 8px 14px;
+  border: 1px solid #d9e2ef;
+  border-radius: 999px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.diagnosis-tabs button[aria-selected='true'] {
+  border-color: #0b5d4e;
+  background: #e4f1ed;
+}
+
+.diagnosis-resources {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.diagnosis-resources article {
+  padding: 12px;
+  border: 1px solid #e2e9f2;
+  border-radius: 10px;
+}
+
 .diagnosis-live-summary,
 .diagnosis-live-module {
   margin: 0 0 16px;

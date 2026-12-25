@@ -56,25 +56,25 @@ export default function AdaptiveQuiz() {
   const [result, setResult] = useState<QuizResult | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const [errorAction, setErrorAction] = useState<'load' | 'generate' | 'grade' | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(courseId))
   const [submitting, setSubmitting] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [requestedConcept, setRequestedConcept] = useState('')
   const [sampleRetry, setSampleRetry] = useState(0)
   const [assistanceCondition, setAssistanceCondition] = useState<'unaided' | 'hint-assisted' | 'ai-assisted'>('unaided')
   const [attemptId, setAttemptId] = useState(() => crypto.randomUUID())
+  const [showGenerator, setShowGenerator] = useState(false)
 
   useEffect(() => {
+    if (!courseId) return
     let active = true
-    setLoading(true)
-    setError(null)
-    setErrorAction(null)
-    apiRequest<PracticeQuestion>(`/quizzes/sample${courseId ? `?course_id=${courseId}` : ''}`)
+    apiRequest<PracticeQuestion>(`/quizzes/sample?course_id=${courseId}`)
       .then((data) => {
-        if (active) {
-          setQuestion(data)
-          setAttemptId(crypto.randomUUID())
-        }
+        if (!active) return
+        setQuestion(data)
+        setAttemptId(crypto.randomUUID())
+        setError(null)
+        setErrorAction(null)
       })
       .catch((reason: unknown) => {
         if (!active) return
@@ -88,14 +88,14 @@ export default function AdaptiveQuiz() {
   const generateQuestion = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const concept = requestedConcept.trim()
-    if (!concept) return
+    if (!concept || !courseId) return
     setGenerating(true)
     setError(null)
     setErrorAction(null)
     setResult(null)
     try {
       const generated = await apiRequest<PracticeQuestion>(
-        `/ai/generate-question?concept=${encodeURIComponent(concept)}${courseId ? `&course_id=${courseId}` : ''}`,
+        `/ai/generate-question?concept=${encodeURIComponent(concept)}&course_id=${courseId}`,
         { method: 'POST' },
       )
       setQuestion(generated)
@@ -112,7 +112,7 @@ export default function AdaptiveQuiz() {
 
   const submitAnswer = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!question) return
+    if (!question || !courseId) return
     setSubmitting(true)
     setError(null)
     setErrorAction(null)
@@ -139,53 +139,74 @@ export default function AdaptiveQuiz() {
 
   const visibleError = error ? errorCopy(error) : null
 
+  if (!courseId) {
+    return (
+      <div className="adaptive-quiz">
+        <header className="quiz-page-header">
+          <div>
+            <h1>Practice</h1>
+            <p>Select a course in the sidebar before starting a question.</p>
+          </div>
+        </header>
+        <section className="quiz-empty-state">
+          <strong>Select a course to practice</strong>
+          <span>Create or choose a course so grading can be saved to the right learning history.</span>
+        </section>
+      </div>
+    )
+  }
+
   return (
     <div className="adaptive-quiz">
       <header className="quiz-page-header">
         <div>
-          <h1>Practice &amp; Quizzes</h1>
-          <p>Build confidence with focused questions and clear feedback.</p>
+          <h1>Practice</h1>
+          <p>Answer one question, then review the feedback.</p>
         </div>
         <Link className="quiz-diagnosis-link" to="/diagnosis">
-          <span aria-hidden="true" className="material-symbols-outlined">troubleshoot</span>
           Review learning gaps
         </Link>
       </header>
 
-      <form className="quiz-generate-form" onSubmit={(event) => void generateQuestion(event)}>
-        <label htmlFor="quiz-concept">Create an AI practice question</label>
-        <input
-          autoComplete="off"
-          id="quiz-concept"
-          maxLength={200}
-          onChange={(event) => setRequestedConcept(event.target.value)}
-          placeholder="Enter a topic, e.g. multivariable chain rule"
-          value={requestedConcept}
-        />
-        <button disabled={generating || !requestedConcept.trim()} type="submit">
-          <span aria-hidden="true" className="material-symbols-outlined">auto_awesome</span>
-          {generating ? 'Creating question…' : 'Generate question'}
+      <p>
+        <button className="quiz-secondary-button" onClick={() => setShowGenerator((open) => !open)} type="button">
+          {showGenerator ? 'Hide AI question' : 'Generate a question on another topic'}
         </button>
-      </form>
+      </p>
+
+      {showGenerator && (
+        <form className="quiz-generate-form" onSubmit={(event) => void generateQuestion(event)}>
+          <label htmlFor="quiz-concept">Create an AI practice question</label>
+          <input
+            autoComplete="off"
+            id="quiz-concept"
+            maxLength={200}
+            onChange={(event) => setRequestedConcept(event.target.value)}
+            placeholder="Enter a topic, e.g. multivariable chain rule"
+            value={requestedConcept}
+          />
+          <button disabled={generating || !requestedConcept.trim()} type="submit">
+            {generating ? 'Creating question…' : 'Generate question'}
+          </button>
+        </form>
+      )}
 
       {visibleError && <div className="quiz-api-error" role="alert">
-        <span aria-hidden="true" className="material-symbols-outlined">error</span>
         <div className="quiz-api-error-copy">
           <strong>{visibleError.title}</strong>
           <p>{visibleError.message}</p>
         </div>
-        {errorAction === 'load' && !question && <button className="quiz-retry-button" onClick={() => setSampleRetry((count) => count + 1)} type="button">Try again</button>}
+        {errorAction === 'load' && !question && <button className="quiz-retry-button" onClick={() => { setLoading(true); setSampleRetry((count) => count + 1) }} type="button">Try again</button>}
       </div>}
 
       {loading && <div aria-live="polite" className="quiz-loading" role="status">
-        <span aria-hidden="true" className="material-symbols-outlined">progress_activity</span>
         Loading a practice question…
       </div>}
 
       {!loading && !question && !error && <section className="quiz-empty-state">
         <strong>No practice question is available yet</strong>
         <span>Try again in a moment, or create a question from a topic above.</span>
-        <button className="quiz-retry-button" onClick={() => setSampleRetry((count) => count + 1)} type="button">Load a question</button>
+        <button className="quiz-retry-button" onClick={() => { setLoading(true); setSampleRetry((count) => count + 1) }} type="button">Load a question</button>
       </section>}
 
       {question && <section aria-labelledby="quiz-question-title" className="quiz-question-card">
@@ -197,29 +218,6 @@ export default function AdaptiveQuiz() {
         </div>
 
         <form className="quiz-live-form" onSubmit={(event) => void submitAnswer(event)}>
-          <label htmlFor="quiz-assistance">Attempt condition</label>
-          <select
-            id="quiz-assistance"
-            onChange={(event) => {
-              setAssistanceCondition(event.target.value as 'unaided' | 'hint-assisted' | 'ai-assisted')
-              setAttemptId(crypto.randomUUID())
-            }}
-            value={assistanceCondition}
-          >
-            <option value="unaided">Unaided</option>
-            <option value="hint-assisted">Hint-assisted</option>
-            <option value="ai-assisted">AI-assisted</option>
-          </select>
-          <label htmlFor="quiz-live-work">Your working <span>Optional</span></label>
-          <textarea
-            id="quiz-live-work"
-            onChange={(event) => {
-              setWork(event.target.value)
-              setAttemptId(crypto.randomUUID())
-            }}
-            placeholder="Show the steps you used to reach your answer."
-            value={work}
-          />
           <label htmlFor="quiz-live-answer">Final answer</label>
           <div className="quiz-live-answer">
             <input
@@ -235,9 +233,34 @@ export default function AdaptiveQuiz() {
             />
             <button disabled={submitting} type="submit">
               {submitting ? 'Checking…' : 'Check answer'}
-              {!submitting && <span aria-hidden="true" className="material-symbols-outlined">arrow_forward</span>}
             </button>
           </div>
+          <details className="quiz-optional-details">
+            <summary>Optional working and attempt condition</summary>
+            <label htmlFor="quiz-assistance">Attempt condition</label>
+            <select
+              id="quiz-assistance"
+              onChange={(event) => {
+                setAssistanceCondition(event.target.value as 'unaided' | 'hint-assisted' | 'ai-assisted')
+                setAttemptId(crypto.randomUUID())
+              }}
+              value={assistanceCondition}
+            >
+              <option value="unaided">Unaided</option>
+              <option value="hint-assisted">Hint-assisted</option>
+              <option value="ai-assisted">AI-assisted</option>
+            </select>
+            <label htmlFor="quiz-live-work">Your working</label>
+            <textarea
+              id="quiz-live-work"
+              onChange={(event) => {
+                setWork(event.target.value)
+                setAttemptId(crypto.randomUUID())
+              }}
+              placeholder="Show the steps you used to reach your answer."
+              value={work}
+            />
+          </details>
         </form>
 
         {result && <section aria-live="polite" className={`quiz-live-result ${result.correct ? 'is-correct' : 'is-incomplete'}`}>

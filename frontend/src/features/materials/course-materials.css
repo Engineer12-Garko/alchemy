@@ -1766,6 +1766,12 @@
   cursor: pointer;
 }
 
+.materials-library-search { display:flex; flex-wrap:wrap; gap:8px; align-items:end; margin-top:12px; }
+.materials-library-search label { width:100%; font-size:13px; font-weight:650; }
+.materials-library-search input { flex:1; min-width:180px; min-height:40px; padding:8px 10px; border:1px solid #d5dedb; border-radius:10px; }
+.materials-library-search button, .materials-search-hits button { min-height:40px; padding:8px 12px; border:1px solid #d5dedb; border-radius:10px; background:#fff; cursor:pointer; text-align:left; }
+.materials-search-hits { display:grid; gap:8px; padding:0; list-style:none; }
+.materials-search-hits button { display:grid; gap:4px; width:100%; }
 .topbar-search-status {
   display: flex;
   flex: 1;

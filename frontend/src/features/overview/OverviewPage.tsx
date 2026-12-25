@@ -6,16 +6,12 @@ import './overview-page.css'
 interface ProgressState { attempts: number; mastery: { concept: string; score: number; attempts: number }[]; reviews_due: number }
 interface PlannerTask { id: number; title: string; due_at: string; duration_minutes: number; completed: boolean }
 interface ScheduledReview { id: number; concept: string; due_at: string }
-interface Course { id: number; code: string; name: string }
-interface Material { id: number; filename: string }
 interface Account { display_name?: string; full_name?: string }
 interface OverviewData {
   account: Account
   progress: ProgressState
   tasks: PlannerTask[]
   reviews: ScheduledReview[]
-  courses: Course[]
-  materials: Material[]
 }
 
 function formatDate(value: string) {
@@ -35,10 +31,8 @@ export default function OverviewPage() {
       apiRequest<ProgressState>('/progress'),
       apiRequest<PlannerTask[]>('/planner/tasks'),
       apiRequest<ScheduledReview[]>('/scheduler/reviews'),
-      apiRequest<Course[]>('/courses'),
-      apiRequest<Material[]>('/materials'),
-    ]).then(([account, progress, tasks, reviews, courses, materials]) => {
-      if (active) setData({ account, progress, tasks, reviews, courses, materials })
+    ]).then(([account, progress, tasks, reviews]) => {
+      if (active) setData({ account, progress, tasks, reviews })
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : 'Unable to load your overview')
     })
@@ -59,10 +53,8 @@ export default function OverviewPage() {
     {!data && !error && <p aria-live="polite" className="overview-loading">Loading your learning workspace…</p>}
     {data && <>
       <section aria-label="Learning summary" className="overview-metrics">
-        <article><span>Courses</span><strong>{data.courses.length}</strong><Link to="/resources">View learning resources</Link></article>
-        <article><span>Graded attempts</span><strong>{data.progress.attempts}</strong><Link to="/progress">See your progress</Link></article>
         <article><span>Reviews due</span><strong>{data.progress.reviews_due}</strong><Link to="/progress">Review concepts</Link></article>
-        <article><span>Uploaded sources</span><strong>{data.materials.length}</strong><Link to="/resources">Open materials</Link></article>
+        <article><span>Open tasks</span><strong>{upcomingTasks.length}</strong><Link to="/study-planner">Open planner</Link></article>
       </section>
 
       <div className="overview-columns">

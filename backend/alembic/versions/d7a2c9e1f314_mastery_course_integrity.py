@@ -16,24 +16,131 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _course_id_is_integer(table_name: str) -> bool:
+    bind = op.get_bind()
+    columns = {column["name"]: column for column in sa.inspect(bind).get_columns(table_name)}
+    type_name = str(columns["course_id"]["type"]).upper()
+    return "INT" in type_name and "POINT" not in type_name
+
+
+def _drop_course_id_not_null(table_name: str) -> None:
+    bind = op.get_bind()
+    columns = {column["name"]: column for column in sa.inspect(bind).get_columns(table_name)}
+    if columns["course_id"]["nullable"]:
+        return
+    existing_type = columns["course_id"]["type"]
+    with op.batch_alter_table(table_name) as batch_op:
+        batch_op.alter_column("course_id", existing_type=existing_type, nullable=True)
+
+
 def _normalize_unscoped_values(table_name: str) -> None:
     bind = op.get_bind()
     rows = bind.execute(sa.text(f"SELECT id, course_id FROM {table_name}")).fetchall()
+    valid_course_ids = {
+        row[0] for row in bind.execute(sa.text("SELECT id FROM courses")).fetchall()
+    }
     for row in rows:
         value = row.course_id
+        parsed: int | None
         if isinstance(value, int):
-            continue
-        text = str(value).strip() if value is not None else ""
-        if text.isdigit():
-            bind.execute(
-                sa.text(f"UPDATE {table_name} SET course_id = :course_id WHERE id = :id"),
-                {"course_id": int(text), "id": row.id},
-            )
+            parsed = value
         else:
+            text = str(value).strip() if value is not None else ""
+            parsed = int(text) if text.isdigit() else None
+        if parsed is None or parsed not in valid_course_ids:
             bind.execute(
                 sa.text(f"UPDATE {table_name} SET course_id = NULL WHERE id = :id"),
                 {"id": row.id},
             )
+        elif not isinstance(value, int):
+            bind.execute(
+                sa.text(f"UPDATE {table_name} SET course_id = :course_id WHERE id = :id"),
+                {"course_id": str(parsed), "id": row.id},
+            )
+
+
+def _dedupe_mastery() -> None:
+    bind = op.get_bind()
+    rows = bind.execute(
+        sa.text(
+            "SELECT id, user_id, course_id, concept_id, mastery_score FROM user_mastery "
+            "ORDER BY mastery_score DESC, id ASC"
+        )
+    ).fetchall()
+    seen: set[tuple] = set()
+    for row in rows:
+        key = (row.user_id, row.course_id, row.concept_id)
+        if key in seen:
+            bind.execute(sa.text("DELETE FROM user_mastery WHERE id = :id"), {"id": row.id})
+        else:
+            seen.add(key)
+
+
+def _dedupe_misconceptions() -> None:
+    bind = op.get_bind()
+    rows = bind.execute(
+        sa.text(
+            "SELECT id, user_id, course_id, concept_id, misconception_tag, occurrences "
+            "FROM misconception_logs ORDER BY occurrences DESC, id ASC"
+        )
+    ).fetchall()
+    seen: set[tuple] = set()
+    for row in rows:
+        key = (row.user_id, row.course_id, row.concept_id, row.misconception_tag)
+        if key in seen:
+            bind.execute(sa.text("DELETE FROM misconception_logs WHERE id = :id"), {"id": row.id})
+        else:
+            seen.add(key)
+
+
+def _cast_course_id_to_integer(table_name: str) -> None:
+    bind = op.get_bind()
+    if _course_id_is_integer(table_name):
+        return
+    if bind.dialect.name == "postgresql":
+        op.execute(
+            sa.text(
+                f"""
+                ALTER TABLE {table_name}
+                ALTER COLUMN course_id TYPE INTEGER
+                USING (
+                    CASE
+                        WHEN course_id IS NULL OR btrim(course_id::text) = '' THEN NULL
+                        WHEN btrim(course_id::text) ~ '^[0-9]+$' THEN btrim(course_id::text)::integer
+                        ELSE NULL
+                    END
+                )
+                """
+            )
+        )
+        return
+    with op.batch_alter_table(table_name) as batch_op:
+        batch_op.alter_column(
+            "course_id",
+            existing_type=sa.String(),
+            type_=sa.Integer(),
+            existing_nullable=True,
+            nullable=True,
+        )
+
+
+def _ensure_course_fk(table_name: str, constraint_name: str) -> None:
+    bind = op.get_bind()
+    existing = {
+        fk.get("name")
+        for fk in sa.inspect(bind).get_foreign_keys(table_name)
+        if fk.get("constrained_columns") == ["course_id"]
+    }
+    if constraint_name in existing or existing:
+        return
+    with op.batch_alter_table(table_name) as batch_op:
+        batch_op.create_foreign_key(
+            constraint_name,
+            "courses",
+            ["course_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
 
 
 def upgrade() -> None:
@@ -87,40 +194,15 @@ def upgrade() -> None:
             ondelete="SET NULL",
         )
 
-    _normalize_unscoped_values("user_mastery")
-    _normalize_unscoped_values("misconception_logs")
+    for table_name in ("user_mastery", "misconception_logs"):
+        _drop_course_id_not_null(table_name)
+        _normalize_unscoped_values(table_name)
+        _cast_course_id_to_integer(table_name)
 
-    with op.batch_alter_table("user_mastery") as batch_op:
-        batch_op.alter_column(
-            "course_id",
-            existing_type=sa.String(),
-            type_=sa.Integer(),
-            existing_nullable=False,
-            nullable=True,
-        )
-        batch_op.create_foreign_key(
-            "fk_user_mastery_course_id_courses",
-            "courses",
-            ["course_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
-
-    with op.batch_alter_table("misconception_logs") as batch_op:
-        batch_op.alter_column(
-            "course_id",
-            existing_type=sa.String(),
-            type_=sa.Integer(),
-            existing_nullable=False,
-            nullable=True,
-        )
-        batch_op.create_foreign_key(
-            "fk_misconception_logs_course_id_courses",
-            "courses",
-            ["course_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
+    _dedupe_mastery()
+    _dedupe_misconceptions()
+    _ensure_course_fk("user_mastery", "fk_user_mastery_course_id_courses")
+    _ensure_course_fk("misconception_logs", "fk_misconception_logs_course_id_courses")
 
 
 def downgrade() -> None:

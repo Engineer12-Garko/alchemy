@@ -6,6 +6,7 @@ import { apiRequest } from '../../services/api_client'
 import { useOutletContext } from 'react-router-dom'
 
 interface MaterialRecord { id: number; filename: string; content_type: string; byte_size: number; created_at: string }
+interface SearchHit { id: number; filename: string; snippet: string; score: number }
 
 const suggestedPrompts = [
   'Summarize the main ideas in this source.',
@@ -22,6 +23,10 @@ function CourseMaterials() {
   const { courseId } = useOutletContext<{ courseId: number | null }>()
   const [zoom, setZoom] = useState(100)
   const [documentSearch, setDocumentSearch] = useState('')
+  const [libraryQuery, setLibraryQuery] = useState('')
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([])
+  const [searchError, setSearchError] = useState('')
+  const [searched, setSearched] = useState(false)
   const [query, setQuery] = useState('')
   const [submittedQuestion, setSubmittedQuestion] = useState('')
   const [materials, setMaterials] = useState<MaterialRecord[]>([])
@@ -125,6 +130,25 @@ function CourseMaterials() {
     }
   }
 
+  const searchLibrary = async () => {
+    const query = libraryQuery.trim()
+    if (!query) {
+      setSearchHits([])
+      setSearched(false)
+      return
+    }
+    setSearchError('')
+    try {
+      const result = await apiRequest<{ results: SearchHit[] }>(
+        `/materials/search?q=${encodeURIComponent(query)}${courseId ? `&course_id=${courseId}` : ''}`,
+      )
+      setSearchHits(result.results)
+      setSearched(true)
+    } catch (reason) {
+      setSearchError(reason instanceof Error ? reason.message : 'Unable to search materials')
+    }
+  }
+
   const selectMaterial = async (id: number | null) => {
     setSelectedMaterialId(id)
     setSelectedMaterialText('')
@@ -141,17 +165,7 @@ function CourseMaterials() {
 
   return (
     <div className="materials-main-content">
-        <header className="topbar">
-          <span className="topbar-search-status"><Icon>search</Icon>{materials.length} uploaded source(s)</span>
-          <button className="topbar__course" onClick={() => navigateTo('/study-planner')} type="button"><span /> {materials.length} uploaded material(s)</button>
-          <div className="topbar__actions">
-            <span className="live-toggle"><Icon>visibility</Icon><span>Document tools</span></span>
-            <button aria-label="Study planner and due tasks" className="icon-button notification-button" onClick={() => navigateTo('/study-planner')} type="button"><Icon>notifications</Icon><i /></button>
-            <button aria-label="User profile settings" className="topbar__avatar" onClick={() => navigateTo('/settings')} type="button"><Icon>person</Icon></button>
-          </div>
-        </header>
-
-        <main className="main-content materials-main">
+        <div className="materials-main">
           <nav aria-label="Breadcrumb" className="materials-breadcrumb">
             <span>Learning Resources</span><Icon>chevron_right</Icon>
             <strong>Course Materials</strong>
@@ -159,8 +173,16 @@ function CourseMaterials() {
 
           <section className="materials-heading">
             <div>
-              <h1>Course Materials &amp;<br className="materials-title-break" /> Document Intelligence</h1>
-              <p>Upload PDFs, text, Markdown, or CSV files. Extracted content is saved to your account and can ground tutor answers.</p>
+              <h1>Materials</h1>
+              <p>Upload a source, then search your library for the passage you need.</p>
+              <form className="materials-library-search" onSubmit={(event) => { event.preventDefault(); void searchLibrary() }}>
+                <label htmlFor="library-search">Search uploaded materials</label>
+                <input id="library-search" onChange={(event) => setLibraryQuery(event.target.value)} placeholder="Search keywords across your files" value={libraryQuery} />
+                <button type="submit">Search</button>
+              </form>
+              {searchError && <p role="alert">{searchError}</p>}
+              {searched && searchHits.length === 0 && <p className="materials-filter-note">No uploaded materials matched that search.</p>}
+              {searchHits.length > 0 && <ul className="materials-search-hits">{searchHits.map((hit) => <li key={hit.id}><button onClick={() => void selectMaterial(hit.id)} type="button"><strong>{hit.filename}</strong><span>{hit.snippet}</span></button></li>)}</ul>}
             </div>
             <div className="materials-heading__actions">
               <button className="materials-secondary-button" onClick={() => {
@@ -274,7 +296,7 @@ function CourseMaterials() {
             <span className="integrity-footer__copy"><strong>Source handling</strong><small>Uploaded text is supplied to the tutor when a source is selected. Check generated guidance against your course materials.</small></span>
             <span className="integrity-footer__actions"><button onClick={() => document.querySelector('.materials-left')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} type="button">View extracted materials</button><button onClick={downloadNotes} type="button">Export Slide Notes</button></span>
           </footer>
-        </main>
+        </div>
       {toast && <div aria-live="polite" className="toast">{toast}</div>}
     </div>
   )

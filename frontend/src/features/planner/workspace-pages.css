@@ -2,6 +2,10 @@
 @media(max-width:800px){.workspace-page{padding:18px 12px}.workspace-page>header h1{font-size:23px}.workspace-page-columns{grid-template-columns:1fr}.workspace-metrics{grid-template-columns:1fr}}
 .review-quality { grid-column:1 / -1; display:grid !important; grid-template-columns:repeat(6,minmax(0,1fr)); gap:6px !important; }.review-quality button { display:flex; min-height:52px; flex-direction:column; align-items:center; justify-content:center; gap:3px; padding:5px; border:1px solid #dce5ef; border-radius:7px; background:#fff; color:#006a61; cursor:pointer; }.review-quality button:hover { background:#e0f4f0; }.review-quality button span { font-size:12px; font-weight:700; }.review-quality button small { color:#52647b; font-size:9px; line-height:1.2; text-align:center; }
 @media(max-width:800px){.review-quality{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.planner-recommendation { display:grid; gap:4px; margin:0 0 10px; padding:12px; border:1px solid #e5ebf4; border-radius:10px; background:#f8fbfa; }
+.planner-recommendation strong { color:#263a53; font-size:14px; }
+.planner-recommendation small, .planner-recommendation p { margin:0; color:#52647b; font-size:13px; }
+.workspace-page > p > button { min-height:40px; padding:8px 12px; border:1px solid #d5dedb; border-radius:10px; background:#fff; cursor:pointer; }
 .planner-undo-toast { position:fixed; z-index:30; right:24px; bottom:24px; display:flex; max-width:calc(100vw - 32px); align-items:center; gap:16px; padding:12px 16px; border:1px solid #dce5ef; border-radius:10px; background:#0e1c2f; color:#fff; box-shadow:0 8px 24px rgb(14 28 47 / 20%); }
 .planner-undo-toast button { min-height:44px; padding:8px 14px; border:0; border-radius:7px; background:#86f2e4; color:#0e1c2f; font-weight:700; cursor:pointer; }
 @media(max-width:600px){.planner-undo-toast{right:12px;bottom:12px;left:12px;justify-content:space-between}}

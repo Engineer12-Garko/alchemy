@@ -1,80 +1,127 @@
-Synapse Academic Studio
-Synapse Academic Studio is an adaptive learning platform that integrates deterministic cognitive science engines—including Spaced Repetition (FSRS-4.5) and Bayesian Knowledge Tracing (BKT)—with document intelligence and LLM-assisted Socratic tutoring to optimize student mastery and retention.
+# Alchemy · Synapse Academic Studio
 
-Architecture Overview
-The system is split into two complementary backend domains and a React frontend:
+Alchemy is a learner-facing academic study application. It helps one learner organize courses and materials, assess understanding, practice with guided methods, ask an AI tutor questions, schedule study and review work, and track progress.
 
-Developer 1 Domain (Deterministic Core & State Modeling):
+The product combines deterministic learning engines — FSRS-style spaced review and Bayesian Knowledge Tracing — with optional OpenAI-compatible or Gemini providers for tutoring, question generation, grading, OCR, and transcription.
 
-Authentication & Profile: JWT issuance, bcrypt hashing, and academic profile state management.
+## Architecture
 
-Spaced Repetition Scheduler: Free Spaced Repetition Scheduler (FSRS-4.5) powering memory stability, difficulty modeling, and due review intervals.
-
-Learner Modeling: Bayesian Knowledge Tracing (BKT) tracking latent skill mastery and logging cognitive misconceptions.
-
-Assessment & Step-Level Grading: Deterministic derivation evaluation weighting step accuracy and target solutions.
-
-Planner & Progress Analytics: Calibrated daily study agendas, milestone tracking, and aggregate learning analytics.
-
-Developer 2 Domain (Generative Intelligence & Ingestion):
-
-Source Ingestion: Document parsing and syllabus processing.
-
-Multimodal Scratchpad: Real-time visual and mathematical derivation assistance.
-
-Socratic LLM Layer: Contextual prompting and guided tutoring interactions.
-
-Diagnostic Assessment: Initial student calibration and placement.
-
-Frontend:
-
-Interactive UI built with React, Vite, and Tailwind CSS, communicating with the FastAPI backend via RESTful endpoints.
-
-Tech Stack
-Backend Framework: FastAPI (Python 3.10+)
-
-Database & ORM: SQLAlchemy with SQLite (Local Development) / PostgreSQL (Production)
-
-Authentication: PyJWT, Passlib (Bcrypt)
-
-Validation: Pydantic v2, email-validator
-
-Frontend: React, Vite, Tailwind CSS
-
-API Server: Uvicorn (ASGI)
-
-
+```
 alchemy/
+├── api/index.py                 # Vercel FastAPI entry point
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                  # FastAPI application entry point & router mounting
-│   │   ├── core/                    # Infrastructure configs
-│   │   │   ├── database.py          # SQLAlchemy engine, SessionLocal, Base, get_db
-│   │   │   └── security.py          # JWT creation/verification & password hashing
-│   │   ├── shared/                  # Cross-module data contracts
-│   │   │   └── review_event.py      # Standardized ReviewEvent Pydantic schema
-│   │   ├── modules_dev1/            # Developer 1: Deterministic Engines
-│   │   │   ├── auth/                # User authentication & profile management
-│   │   │   ├── learner_model/       # Bayesian mastery tracking & misconception logs
-│   │   │   ├── scheduler/           # FSRS-4.5 spaced repetition scheduler
-│   │   │   ├── assessment/          # Step-derivation grading engine
-│   │   │   ├── planner/             # Daily timetable & recommendation generation
-│   │   │   └── progress/            # Aggregate dashboard analytics & KPIs
-│   │   └── modules_dev2/            # Developer 2: Generative & Ingestion Layer
-│   │       ├── diagnosis/           # Onboarding assessment logic
-│   │       ├── llm_layer/           # Socratic LLM orchestration
-│   │       ├── method_modules/      # Pedagogical delivery strategies
-│   │       ├── method_router/       # Adaptive instructional routing
-│   │       ├── multimodal/          # Canvas & visual input handlers
-│   │       └── source_ingestion/    # Syllabus & textbook parsing
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── assets/
-│   │   ├── components/              # Shared UI components
-│   │   ├── features/                # Domain-specific pages (Dashboard, Practice, Progress)
-│   │   ├── hooks/                   # Custom React hooks
-│   │   └── services/                # API client integration
-│   ├── package.json
-│   └── vite.config.js
-└── README.md
+│   │   ├── main.py              # FastAPI app, CORS, health, SPA fallback
+│   │   ├── api.py               # Authenticated learner workflows
+│   │   ├── placement.py         # Course-aware placement catalogs
+│   │   ├── study_tools.py       # Search, recommendations, explainers, planner hints
+│   │   ├── core/                # Settings, database, JWT helpers
+│   │   ├── modules_dev1/        # Auth, assessment, planner, progress, FSRS, BKT
+│   │   └── modules_dev2/        # Retired /api/v2 stubs now return 410 with replacements
+│   ├── alembic/                 # Versioned schema migrations
+│   ├── migrate.py               # Deployment migration runner
+│   └── tests/                   # Pytest suite
+├── frontend/                    # React + Vite + Tailwind workspace
+├── vercel.json                  # API + frontend services
+└── REQUIREMENTS.md
+```
+
+Active learner APIs live under `/api/*`. Legacy `/api/v2/*` routes are retired and point callers at the authenticated replacements.
+
+## Local setup
+
+### Backend
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements-dev.txt
+cp backend/.env.example backend/.env
+# Edit backend/.env as needed
+cd backend
+python migrate.py
+uvicorn app.main:app --reload --port 8000
+```
+
+SQLite is the default local database (`sqlite:///./alchemy_local.db`). Production requires PostgreSQL.
+
+### Frontend
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+The Vite app talks to `http://127.0.0.1:8000/api` on localhost and to `/api` in deployed environments.
+
+## Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `APP_ENV` | `development` or `production` |
+| `DATABASE_URL` | SQLite locally; PostgreSQL in production |
+| `JWT_SECRET` | At least 32 bytes in production |
+| `FRONTEND_ORIGINS` | Comma-separated browser origins |
+| `AI_PROVIDER` | `auto` (default), `openai`, or `gemini` |
+| `OPENAI_BASE_URL` | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1` |
+| `OPENAI_API_KEY` | OpenAI-compatible API key |
+| `OPENAI_MODEL` | Chat/completions model name |
+| `OPENAI_TRANSCRIPTION_MODEL` | Optional transcription model; falls back to `OPENAI_MODEL` |
+| `GEMINI_API_KEY` | Optional Gemini fallback key |
+| `GEMINI_MODEL` | Gemini model, e.g. `gemini-2.0-flash` |
+| `GEMINI_BASE_URL` | Gemini REST base URL |
+| `MAX_UPLOAD_MB` | Upload size limit |
+
+`AI_PROVIDER=auto` prefers a complete OpenAI-compatible configuration (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`). If that path times out or returns a provider error and Gemini is configured, Alchemy falls back to Gemini.
+
+## Database migrations
+
+Schema changes are applied with Alembic. Application startup does not replace migrations on an existing production database.
+
+```bash
+cd backend
+python migrate.py
+```
+
+`d7a2c9e1f314` converts legacy string `course_id` values on mastery and misconception tables to nullable integers. Empty, non-numeric, and unknown course keys become `NULL`. PostgreSQL uses an explicit `USING` cast so varchar values do not block the upgrade.
+
+## Tests
+
+```bash
+# Backend
+python -m pytest -q
+python test_auth.py
+
+# Frontend
+cd frontend
+npx tsc -b
+npm run lint
+npm test
+npm run build
+```
+
+CI runs the same backend and frontend checks on every push and pull request.
+
+## Deployment
+
+Vercel builds the API from `api/index.py` and runs `python backend/migrate.py` during the API build. Confirm these production variables before promoting a deploy:
+
+- `DATABASE_URL`
+- `JWT_SECRET`
+- `FRONTEND_ORIGINS`
+- `OPENAI_BASE_URL`
+- `OPENAI_API_KEY`
+- `OPENAI_MODEL`
+
+Gemini variables are optional fallbacks.
+
+## Contributors
+
+Hackathon team, from repository history:
+
+- Mahfuz Ibrahim
+- AbdulDayyan Ojewole
+- Moses Abraham
+- Kennedy Ekeozo
+- Olaitan

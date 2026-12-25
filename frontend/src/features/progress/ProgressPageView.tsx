@@ -55,12 +55,12 @@ export default function ProgressPageView() {
     }
   }
 
-  return <main className="workspace-page"><header><span>LEARNER MODEL</span><h1>Progress &amp; Insights</h1><p>Mastery and review indicators calculated from your saved learning history.</p></header>
+  return <main className="workspace-page"><header><h1>Progress</h1><p>Review due concepts first. Mastery details stay one click away.</p></header>
     {error && <p className="workspace-error" role="alert">{error}</p>}
     {!data && !error && <p>Loading your saved progress…</p>}
-    {data && <><section className="workspace-metrics"><article><small>Learning events</small><strong>{data.attempts}</strong></article><article><small>Concepts assessed</small><strong>{data.mastery.length}</strong></article><article><small>Reviews due</small><strong>{data.reviews_due}</strong></article></section>
-      <section className="workspace-panel"><h2>Concept mastery</h2>{data.mastery.length === 0 && <p className="workspace-empty">No graded activity yet. Complete a quiz or spaced review to build your progress record.</p>}{data.mastery.map((item) => <article className="mastery-row" key={item.concept}><div><strong>{item.concept}</strong><small>{item.attempts} graded events</small></div><b>{item.score}%</b><i><span style={{ width: `${item.score}%` }} /></i></article>)}</section>
+    {data && <>
       <section className="workspace-panel"><h2>Spaced reviews</h2>{reviews.length === 0 && <p className="workspace-empty">Quiz results create scheduled review cards automatically.</p>}{reviews.map((review) => <article className="mastery-row" key={review.id}><div><strong>{review.concept}</strong><small>{review.repetitions} prior review(s) · {review.interval_days}-day interval · due {new Date(review.due_at).toLocaleDateString()}</small></div><div aria-label={`Rate recall for ${review.concept}`} className="review-quality">{reviewRatings.map(({ score, label }) => <button aria-label={`${score}: ${label}`} key={score} onClick={() => void gradeReview(review.concept, score)} title={label} type="button"><span>{score}</span><small>{label}</small></button>)}</div></article>)}</section>
+      <details className="workspace-panel"><summary>Concept mastery</summary>{data.mastery.length === 0 && <p className="workspace-empty">No graded activity yet. Complete a quiz or spaced review to build your progress record.</p>}{data.mastery.map((item) => <article className="mastery-row" key={item.concept}><div><strong>{item.concept}</strong><small>{item.attempts} graded events</small></div><b>{item.score}%</b><i><span style={{ width: `${item.score}%` }} /></i></article>)}</details>
     </>}
   </main>
 }

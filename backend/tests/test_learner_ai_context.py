@@ -283,3 +283,23 @@ def test_learner_preferences_never_leak_across_accounts(client, learner, other_l
     ben_plan = client.get("/api/planner/recommendations", headers=other_learner["headers"]).json()
     assert ada_plan["weekly_goal_hours"] == 4
     assert ben_plan["weekly_goal_hours"] == 20
+
+
+@respx.mock
+def test_tutor_prompt_requires_latex_math_and_chemistry(client, learner, openai_settings):
+    route = respx.post("https://api.openai.test/v1/chat/completions").mock(
+        return_value=_chat_response("Keep going.")
+    )
+    response = client.post(
+        "/api/tutor/chat",
+        headers=learner["headers"],
+        json={"message": "Show the combustion of hydrogen"},
+    )
+    assert response.status_code == 200, response.text
+    prompt = _system_prompt(route)
+    assert "$...$" in prompt
+    assert "$$...$$" in prompt
+    assert r"\ce{H2O}" in prompt
+    assert r"\ce{2H2 + O2 -> 2H2O}" in prompt
+    assert "H_2O" in prompt
+    assert "x^2" in prompt

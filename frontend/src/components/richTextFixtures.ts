@@ -24,6 +24,10 @@ export const QUADRATIC_DISPLAY_MATH = `The quadratic formula is:
 
 export const INLINE_LATEX_TOOLKIT = `Use \\(\\displaystyle\\frac12\\) with \\(\\bigl(x+1\\bigr)\\) and \\(\\left(a+b\\right)\\). Then \\(x=1\\quad\\Longrightarrow\\quad y=2\\), with thin spaces \\(a\\,b\\) and \\(c\\;d\\). Narrow no-break spaces can appear as \\(1\u202f234\\).`
 
+export const POWER_AND_SUBSCRIPT_MATH = `The derivative of $x^2$ is $2x$. Then $2^{n+1}$ grows quickly, while $e^{-x}$ decays. Initial speed is $v_0$ and the previous term is $a_{n-1}$. Also \\(x^2\\) and \\(v_0\\).`
+
+export const CHEMISTRY_MARKDOWN = `Water is \\ce{H2O} or $\\text{H}_2\\text{O}$. Carbon dioxide is $\\ce{CO2}$. Glucose is $\\text{C}_6\\text{H}_{12}\\text{O}_6$. The sulfate ion is $\\ce{SO4^{2-}}$. Combustion: $\\ce{2H2 + O2 -> 2H2O}$. Unicode formulas stay readable as H₂O, CO₂, C₆H₁₂O₆, and SO₄²⁻.`
+
 export const STUDY_PROMPT_MARKDOWN = `**Step 1.** Read the identity.
 
 ---

@@ -25,6 +25,70 @@ export function rewriteLatexBracketDelimiters(text: string): string {
     .replace(LATEX_INLINE_DELIMITER, (_, body: string) => `$${body.trim()}$`)
 }
 
+function matchingBraceEnd(text: string, openIndex: number): number {
+  let depth = 0
+  for (let index = openIndex; index < text.length; index += 1) {
+    const char = text[index]
+    if (char === '\\') {
+      index += 1
+      continue
+    }
+    if (char === '{') depth += 1
+    if (char === '}') {
+      depth -= 1
+      if (depth === 0) return index
+    }
+  }
+  return -1
+}
+
+export function wrapBareMhchemCommands(text: string): string {
+  let out = ''
+  let index = 0
+  let inInlineMath = false
+  let inDisplayMath = false
+
+  while (index < text.length) {
+    if (text[index] === '\\' && text[index + 1] === '$') {
+      out += '\\$'
+      index += 2
+      continue
+    }
+    if (text.startsWith('$$', index)) {
+      inDisplayMath = !inDisplayMath
+      out += '$$'
+      index += 2
+      continue
+    }
+    if (text[index] === '$' && !inDisplayMath) {
+      inInlineMath = !inInlineMath
+      out += '$'
+      index += 1
+      continue
+    }
+
+    const command = text.startsWith('\\ce{', index)
+      ? '\\ce'
+      : text.startsWith('\\pu{', index)
+        ? '\\pu'
+        : null
+    if (command && !inInlineMath && !inDisplayMath) {
+      const openIndex = index + command.length
+      const closeIndex = matchingBraceEnd(text, openIndex)
+      if (closeIndex !== -1) {
+        out += `$${text.slice(index, closeIndex + 1)}$`
+        index = closeIndex + 1
+        continue
+      }
+    }
+
+    out += text[index]
+    index += 1
+  }
+
+  return out
+}
+
 function runLength(text: string, start: number, char: string): number {
   let length = 0
   while (text[start + length] === char) length += 1
@@ -127,7 +191,7 @@ export function prepareRichText(source: string): string {
   const normalized = source.replace(/\r\n/g, '\n')
   const { text, slots } = protectCode(normalized)
   const prepared = escapeTableMathPipes(
-    escapeCurrencyDollars(rewriteLatexBracketDelimiters(text)),
+    wrapBareMhchemCommands(escapeCurrencyDollars(rewriteLatexBracketDelimiters(text))),
   )
   return restoreCode(prepared, slots)
 }

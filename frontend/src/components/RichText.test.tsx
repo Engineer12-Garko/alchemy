@@ -2,12 +2,14 @@ import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import RichText from './RichText'
 import {
+  CHEMISTRY_MARKDOWN,
   DERIVATION_TABLE_MARKDOWN,
   INLINE_LATEX_TOOLKIT,
+  POWER_AND_SUBSCRIPT_MATH,
   QUADRATIC_DISPLAY_MATH,
   STUDY_PROMPT_MARKDOWN,
 } from './richTextFixtures'
-import { escapeCurrencyDollars, prepareRichText, rewriteLatexBracketDelimiters } from './richTextPrepare'
+import { escapeCurrencyDollars, prepareRichText, rewriteLatexBracketDelimiters, wrapBareMhchemCommands } from './richTextPrepare'
 
 function visibleText(container: HTMLElement): string {
   const clone = container.cloneNode(true) as HTMLElement
@@ -41,6 +43,12 @@ describe('prepareRichText', () => {
   it('leaves LaTeX delimiters inside fenced code unchanged', () => {
     const source = '```\n\\(x^2\\)\n```'
     expect(prepareRichText(source)).toBe(source)
+  })
+
+  it('wraps bare mhchem commands without double-wrapping delimited chemistry', () => {
+    expect(wrapBareMhchemCommands('Water is \\ce{H2O}.')).toBe('Water is $\\ce{H2O}$.')
+    expect(wrapBareMhchemCommands('Water is $\\ce{H2O}$.')).toBe('Water is $\\ce{H2O}$.')
+    expect(wrapBareMhchemCommands('Sulfate is \\ce{SO4^{2-}}.')).toBe('Sulfate is $\\ce{SO4^{2-}}$.')
   })
 })
 
@@ -114,6 +122,31 @@ describe('RichText', () => {
     expect(container.querySelectorAll('ol li')).toHaveLength(3)
     expect(visibleText(container)).not.toContain('---')
     expect(visibleText(container)).not.toContain('**Step 1.**')
+  })
+
+  it('renders powers, exponents, and math subscripts', () => {
+    const { container } = render(<RichText text={POWER_AND_SUBSCRIPT_MATH} />)
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(6)
+    expect(visibleText(container)).not.toContain('x^2')
+    expect(visibleText(container)).not.toContain('2^{n+1}')
+    expect(visibleText(container)).not.toContain('e^{-x}')
+    expect(visibleText(container)).not.toContain('v_0')
+    expect(visibleText(container)).not.toContain('a_{n-1}')
+    expectNoRawMarkup(container)
+  })
+
+  it('renders chemistry formulas, reactions, ionic charges, and unicode subscripts', () => {
+    const { container } = render(<RichText text={CHEMISTRY_MARKDOWN} />)
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(5)
+    const visible = visibleText(container)
+    expect(visible).not.toContain('\\ce')
+    expect(visible).not.toContain('\\text')
+    expect(visible).not.toContain('H_2')
+    expect(visible).toContain('H₂O')
+    expect(visible).toContain('CO₂')
+    expect(visible).toContain('C₆H₁₂O₆')
+    expect(visible).toContain('SO₄²⁻')
+    expectNoRawMarkup(container)
   })
 
   it('does not leak raw encoded syntax from mixed tutor markdown', () => {

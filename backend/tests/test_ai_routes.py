@@ -5,19 +5,25 @@ import pytest
 import respx
 
 from app.core.config import get_settings
+from app import api as api_module
 
 
 @pytest.fixture
 def openai_settings(monkeypatch):
     settings = get_settings()
-    monkeypatch.setattr(settings, "ai_provider", "openai")
-    monkeypatch.setattr(settings, "openai_base_url", "https://api.openai.test/v1")
-    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
-    monkeypatch.setattr(settings, "openai_model", "gpt-test")
-    monkeypatch.setattr(settings, "openai_transcription_model", "whisper-test")
-    monkeypatch.setattr(settings, "gemini_api_key", "")
-    monkeypatch.setattr(settings, "gemini_model", "")
-    return settings
+    targets = [settings]
+    if api_module.settings is not settings:
+        targets.append(api_module.settings)
+    for target in targets:
+        monkeypatch.setattr(target, "ai_provider", "openai")
+        monkeypatch.setattr(target, "openai_base_url", "https://api.openai.test/v1")
+        monkeypatch.setattr(target, "openai_api_key", "sk-test")
+        monkeypatch.setattr(target, "openai_model", "gpt-test")
+        monkeypatch.setattr(target, "openai_vision_model", "gpt-test-vision")
+        monkeypatch.setattr(target, "openai_transcription_model", "whisper-test")
+        monkeypatch.setattr(target, "gemini_api_key", "")
+        monkeypatch.setattr(target, "gemini_model", "")
+    return api_module.settings
 
 
 @pytest.fixture
@@ -170,7 +176,7 @@ def test_ocr_and_transcription_are_mocked(client, learner, openai_settings):
     audio = client.post(
         "/api/multimodal/transcribe",
         headers=learner["headers"],
-        files={"file": ("note.webm", b"fake-audio", "audio/webm")},
+        files={"file": ("note.webm", b"\x1a\x45\xdf\xa3fake-audio", "audio/webm")},
     )
     assert audio.status_code == 200, audio.text
     assert audio.json()["transcription"] == "chain rule notes"

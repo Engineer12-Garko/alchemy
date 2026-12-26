@@ -3,6 +3,7 @@ import { useNavigate, useOutletContext } from 'react-router-dom'
 import Icon from '../../components/Icon'
 import RichText from '../../components/RichText'
 import { apiRequest } from '../../services/api_client'
+import { validateMaterialFile } from '../../services/uploads'
 import './course-materials.css'
 
 interface MaterialRecord { id: number; filename: string; content_type: string; byte_size: number; created_at: string }
@@ -48,14 +49,21 @@ function CourseMaterials() {
       .then(async (data) => {
         if (!active) return
         setMaterials(data)
-        if (data.length) {
-          const current = data[0]
-          const detail = await apiRequest<{ id: number; filename: string; text: string }>(`/materials/${current.id}`)
-          if (active) {
-            setSelectedMaterialId(current.id)
-            setSelectedMaterialText(detail.text)
-            setUploadedFile(current.filename)
-          }
+        setSearchHits([])
+        setSearched(false)
+        setMaterialError('')
+        if (!data.length) {
+          setSelectedMaterialId(null)
+          setSelectedMaterialText('')
+          setUploadedFile('')
+          return
+        }
+        const current = data[0]
+        const detail = await apiRequest<{ id: number; filename: string; text: string }>(`/materials/${current.id}`)
+        if (active) {
+          setSelectedMaterialId(current.id)
+          setSelectedMaterialText(detail.text)
+          setUploadedFile(current.filename)
         }
       })
       .catch((reason: unknown) => { if (active) setMaterialError(reason instanceof Error ? reason.message : 'Unable to load uploaded materials') })
@@ -98,7 +106,7 @@ function CourseMaterials() {
     try {
       const result = await apiRequest<{ reply: string }>('/tutor/chat', {
         method: 'POST',
-        body: JSON.stringify({ message: trimmedQuery, material_id: selectedMaterialId }),
+        body: JSON.stringify({ message: trimmedQuery, material_id: selectedMaterialId, course_id: courseId }),
       })
       setSubmittedQuestion(result.reply)
       setQuery('')
@@ -110,6 +118,11 @@ function CourseMaterials() {
   }
 
   const uploadMaterial = async (file: File) => {
+    const validationError = validateMaterialFile(file)
+    if (validationError) {
+      setMaterialError(validationError)
+      return
+    }
     setBusy(true)
     setMaterialError('')
     const form = new FormData()
@@ -119,13 +132,20 @@ function CourseMaterials() {
         `/materials${courseId ? `?course_id=${courseId}` : ''}`,
         { method: 'POST', body: form },
       )
-      const record: MaterialRecord = { id: uploaded.id, filename: uploaded.filename, content_type: file.type || 'application/octet-stream', byte_size: file.size, created_at: new Date().toISOString() }
-      const detail = await apiRequest<{ id: number; filename: string; text: string }>(`/materials/${record.id}`)
-      setMaterials((current) => [record, ...current.filter((item) => item.id !== record.id)])
-      setSelectedMaterialId(record.id)
+      const listing = await apiRequest<MaterialRecord[]>(`/materials${courseId ? `?course_id=${courseId}` : ''}`)
+      const detail = await apiRequest<{ id: number; filename: string; text: string }>(`/materials/${uploaded.id}`)
+      setMaterials(listing)
+      setSelectedMaterialId(uploaded.id)
       setSelectedMaterialText(detail.text)
-      setUploadedFile(record.filename)
-      showToast(`${record.filename} uploaded · ${uploaded.characters_extracted.toLocaleString()} characters extracted`)
+      setUploadedFile(uploaded.filename)
+      if (libraryQuery.trim()) {
+        const result = await apiRequest<{ results: SearchHit[] }>(
+          `/materials/search?q=${encodeURIComponent(libraryQuery.trim())}${courseId ? `&course_id=${courseId}` : ''}`,
+        )
+        setSearchHits(result.results)
+        setSearched(true)
+      }
+      showToast(`${uploaded.filename} uploaded · ${uploaded.characters_extracted.toLocaleString()} characters extracted`)
     } catch (reason) {
       setMaterialError(reason instanceof Error ? reason.message : 'Unable to upload the material')
     } finally {
@@ -181,7 +201,7 @@ function CourseMaterials() {
           <h1>Study studio</h1>
           <p className="page-lead">Upload sources, search your library, and ask questions grounded in the selected document.</p>
         </div>
-        <button className="btn-primary" onClick={() => uploadRef.current?.click()} type="button">Upload material</button>
+        <button className="btn-primary" disabled={busy} onClick={() => uploadRef.current?.click()} type="button">{busy ? 'Uploading…' : 'Upload material'}</button>
         <input
           accept=".pdf,.txt,.md,.csv"
           aria-label="Upload course material"
@@ -198,14 +218,18 @@ function CourseMaterials() {
 
       <div
         className={`materials-dropzone${dragging ? ' is-dragging' : ''}`}
+        onClick={() => { if (!busy) uploadRef.current?.click() }}
         onDragLeave={() => setDragging(false)}
         onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
         onDrop={onDrop}
+        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); uploadRef.current?.click() } }}
+        role="button"
+        tabIndex={0}
       >
         <Icon name="upload_file" />
         <div>
           <strong>Drop a PDF, TXT, Markdown, or CSV file</strong>
-          <p>Or use Upload material. Extracted text becomes available to search and the tutor.</p>
+          <p>{busy ? 'Uploading and extracting text…' : 'Or use Upload material. Extracted text becomes available to search and the tutor.'}</p>
         </div>
       </div>
 
@@ -223,7 +247,7 @@ function CourseMaterials() {
           {searchHits.map((hit) => (
             <li key={hit.id}>
               <button onClick={() => void selectMaterial(hit.id)} type="button">
-                <strong>{hit.filename}</strong>
+                <strong className="filename-clip" title={hit.filename}>{hit.filename}</strong>
                 <span>{highlightSnippet(hit.snippet, libraryQuery)}</span>
               </button>
             </li>
@@ -241,10 +265,10 @@ function CourseMaterials() {
           </div>
           {materials.length === 0 && <p className="muted">Uploaded files will appear here.</p>}
           {materials.map((item) => (
-            <button aria-pressed={selectedMaterialId === item.id} className={`source-row${selectedMaterialId === item.id ? ' is-active' : ''}`} key={item.id} onClick={() => void selectMaterial(item.id)} type="button">
+            <button aria-pressed={selectedMaterialId === item.id} className={`source-row${selectedMaterialId === item.id ? ' is-active' : ''}`} key={item.id} onClick={() => void selectMaterial(item.id)} title={item.filename} type="button">
               <Icon name="description" />
               <span>
-                <strong>{item.filename}</strong>
+                <strong className="filename-clip" title={item.filename}>{item.filename}</strong>
                 <small>{(item.byte_size / 1024).toFixed(1)} KB · {new Date(item.created_at).toLocaleDateString()}</small>
               </span>
             </button>
@@ -254,7 +278,7 @@ function CourseMaterials() {
         <section className="surface-card materials-viewer">
           <div className="materials-viewer__heading">
             <div>
-              <h2>{uploadedFile || 'No material selected'}</h2>
+              <h2 className="filename-clip" title={uploadedFile || undefined}>{uploadedFile || 'No material selected'}</h2>
               <p>{selectedMaterialText ? `${selectedMaterialText.length.toLocaleString()} characters extracted` : 'Upload a document to view its text'}</p>
             </div>
             <div className="viewer-controls">
@@ -281,7 +305,7 @@ function CourseMaterials() {
             <button className="btn-secondary" onClick={() => void copyExtractedText()} type="button">Copy text</button>
             <button className="btn-secondary" onClick={downloadNotes} type="button">Export text</button>
             <button className="btn-primary" onClick={() => setStudioOpen(true)} type="button">Ask about this source</button>
-            <button className="btn-ghost" onClick={() => navigateTo('/ai-tutor')} type="button">Open tutor</button>
+            <button className="btn-ghost" onClick={() => navigateTo(selectedMaterialId ? `/ai-tutor?material_id=${selectedMaterialId}` : '/ai-tutor')} type="button">Open tutor</button>
           </div>
         </section>
       </div>

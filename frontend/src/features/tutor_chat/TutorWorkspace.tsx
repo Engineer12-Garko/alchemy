@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import Icon from '../../components/Icon'
 import RichText from '../../components/RichText'
 import { ApiError, apiRequest } from '../../services/api_client'
+import { validateImageFile } from '../../services/uploads'
+import { preferenceChipLabel } from '../settings/learningPreferences'
 import './tutor-workspace.css'
 
 type TutorMessage = { role: 'student' | 'tutor'; text: string }
@@ -10,20 +12,16 @@ type TutorHistoryMessage = { role: string; content: string; created_at: string }
 type TutorConversationSummary = { id: string; preview: string; updatedAt: string }
 interface TutorSource { id: number; filename: string; byte_size: number }
 interface TutorProgress { attempts: number; reviews_due: number; mastery: { concept: string; score: number }[] }
-interface TutorAccount { display_name?: string; full_name?: string }
-
-const tutorActions = [
-  { icon: 'auto_stories', label: 'Explain more simply' },
-  { icon: 'calculate', label: 'Show a worked example' },
-  { icon: 'lightbulb', label: 'Give me a hint' },
-  { icon: 'alt_route', label: 'Try another method' },
-  { icon: 'quiz', label: 'Test my understanding' },
-]
+interface TutorAccount { display_name?: string; full_name?: string; preferences?: Record<string, unknown> }
 
 const symbols = ['∇', '∂', '∫', '∑', '·', '⟨ , ⟩', '||v||', '\\frac{df}{dx}']
 
 function TutorWorkspace() {
   const navigateTo = useNavigate()
+  const outlet = useOutletContext<{ courseId: number | null } | null>()
+  const courseId = outlet?.courseId ?? null
+  const [searchParams] = useSearchParams()
+  const requestedMaterialId = Number(searchParams.get('material_id'))
   const [messages, setMessages] = useState<TutorMessage[]>([])
   const [draft, setDraft] = useState('')
   const [conversationId, setConversationId] = useState<string | null>(null)
@@ -43,6 +41,8 @@ function TutorWorkspace() {
   const [showSymbolToolbar, setShowSymbolToolbar] = useState(false)
   const [showTools, setShowTools] = useState(false)
   const [notice, setNotice] = useState('')
+  const [attachment, setAttachment] = useState<{ name: string; previewUrl: string } | null>(null)
+  const [suggestions, setSuggestions] = useState<string[]>([])
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const mediaInputRef = useRef<HTMLInputElement>(null)
@@ -51,13 +51,14 @@ function TutorWorkspace() {
   useEffect(() => {
     let active = true
     Promise.all([
-      apiRequest<TutorSource[]>('/materials'),
-      apiRequest<TutorProgress>('/progress'),
+      apiRequest<TutorSource[]>(`/materials${courseId ? `?course_id=${courseId}` : ''}`),
+      apiRequest<TutorProgress>(`/progress${courseId ? `?course_id=${courseId}` : ''}`),
       apiRequest<TutorAccount>('/auth/me'),
     ]).then(([uploaded, summary, user]) => {
       if (!active) return
       setSources(uploaded)
-      setSelectedMaterialId(uploaded[0]?.id ?? null)
+      const requested = uploaded.find((source) => source.id === requestedMaterialId)
+      setSelectedMaterialId(requested?.id ?? uploaded[0]?.id ?? null)
       setProgress(summary)
       setAccount(user)
     }).catch((reason: unknown) => {
@@ -72,13 +73,20 @@ function TutorWorkspace() {
         if (!active) return
         setConversationId(latest)
         setMessages(history.map((item) => ({ role: item.role === 'user' ? 'student' : 'tutor', text: item.content })))
+        const followUps = await apiRequest<{ suggestions: string[] }>(`/tutor/conversations/${encodeURIComponent(latest)}/suggestions`)
+        if (!active) return
+        setSuggestions(followUps.suggestions ?? [])
       } catch (reason) {
         if (active) setChatError(reason instanceof Error ? reason.message : 'Unable to restore tutor history')
       }
     }
     void restoreConversation()
     return () => { active = false }
-  }, [])
+  }, [courseId, requestedMaterialId])
+
+  useEffect(() => () => {
+    if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+  }, [attachment])
 
   useEffect(() => {
     const textarea = composerRef.current
@@ -109,16 +117,18 @@ function TutorWorkspace() {
     }
     setSending(true)
     setChatError('')
+    setSuggestions([])
     setMessages((current) => [...current, { role: 'student', text }])
     if (!messageOverride) setDraft('')
     try {
-      const result = await apiRequest<{ conversation_id: string; reply: string }>('/tutor/chat', {
+      const result = await apiRequest<{ conversation_id: string; reply: string; suggestions?: string[] }>('/tutor/chat', {
         method: 'POST',
-        body: JSON.stringify({ conversation_id: conversationId, message: text, material_id: selectedMaterialId }),
+        body: JSON.stringify({ conversation_id: conversationId, message: text, material_id: selectedMaterialId, course_id: courseId }),
       })
       setConversationId(result.conversation_id)
       setProviderStatus('available')
       setMessages((current) => [...current, { role: 'tutor', text: result.reply }])
+      setSuggestions((result.suggestions ?? []).filter((item) => item.trim()).slice(0, 4))
     } catch (reason) {
       if (reason instanceof ApiError && (reason.status === 0 || reason.status === 502 || reason.status === 503)) {
         setProviderStatus('unavailable')
@@ -191,9 +201,31 @@ function TutorWorkspace() {
     }
   }
 
+  const clearAttachment = () => {
+    setAttachment((current) => {
+      if (current?.previewUrl) URL.revokeObjectURL(current.previewUrl)
+      return null
+    })
+  }
+
   const transcribeImage = async (file: File) => {
+    const validationError = validateImageFile(file)
+    if (validationError) {
+      setChatError(validationError)
+      return
+    }
     setProcessingMedia(true)
     setChatError('')
+    let previewUrl = ''
+    try {
+      previewUrl = URL.createObjectURL(file)
+    } catch {
+      previewUrl = ''
+    }
+    setAttachment((current) => {
+      if (current?.previewUrl) URL.revokeObjectURL(current.previewUrl)
+      return { name: file.name, previewUrl }
+    })
     try {
       const form = new FormData()
       form.append('file', file)
@@ -242,6 +274,8 @@ function TutorWorkspace() {
       const history = await apiRequest<TutorHistoryMessage[]>(`/tutor/conversations/${encodeURIComponent(id)}`)
       setConversationId(id)
       setMessages(history.map((item) => ({ role: item.role === 'user' ? 'student' : 'tutor', text: item.content })))
+      const followUps = await apiRequest<{ suggestions: string[] }>(`/tutor/conversations/${encodeURIComponent(id)}/suggestions`)
+      setSuggestions(followUps.suggestions ?? [])
       setShowSessionLog(false)
     } catch (reason) {
       setHistoryError(reason instanceof Error ? reason.message : 'Unable to open this conversation')
@@ -253,6 +287,7 @@ function TutorWorkspace() {
   const startNewChat = () => {
     setConversationId(null)
     setMessages([])
+    setSuggestions([])
     setChatError('')
   }
 
@@ -276,6 +311,9 @@ function TutorWorkspace() {
           <span aria-live="polite" className={`socratic-mode is-${providerStatus}`}>
             <i />
             {providerStatus === 'available' ? 'Socratic mode' : providerStatus === 'unavailable' ? 'Tutor unavailable' : 'Socratic tutor'}
+          </span>
+          <span className="chip" title="AI tutoring adapts to your saved learning style and weekly goal">
+            {preferenceChipLabel(account?.preferences)}
           </span>
           <button className="btn-secondary" onClick={() => void openConversationHistory()} type="button">History</button>
           <button className="btn-ghost" onClick={startNewChat} type="button">New chat</button>
@@ -309,12 +347,11 @@ function TutorWorkspace() {
           {sending && <p aria-live="polite" className="tutor-thinking">Tutor is thinking…</p>}
           {chatError && <p className="error-banner" role="alert">{chatError}</p>}
 
-          {messages.length > 0 && (
+          {!sending && suggestions.length > 0 && messages.at(-1)?.role === 'tutor' && (
             <div className="tutor-actions">
-              {tutorActions.map((action) => (
-                <button disabled={sending} key={action.label} onClick={() => chooseTutorAction(action.label)} type="button">
-                  <Icon name={action.icon} />
-                  {action.label}
+              {suggestions.map((suggestion) => (
+                <button key={suggestion} onClick={() => chooseTutorAction(suggestion)} type="button">
+                  {suggestion}
                 </button>
               ))}
             </div>
@@ -348,9 +385,20 @@ function TutorWorkspace() {
 
       <form className="tutor-composer" onSubmit={sendMessage}>
         <div className="tutor-composer__context">
-          <span className="chip"><Icon name="menu_book" />{selectedSource?.filename ?? 'No source attached'}</span>
+          <span className="chip chip-filename" title={selectedSource?.filename}>
+            <Icon name="menu_book" />
+            <span className="filename-clip">{selectedSource?.filename ?? 'No source attached'}</span>
+          </span>
           <span className="chip">Socratic guidance</span>
         </div>
+        {attachment && (
+          <div className="tutor-attachment">
+            <img alt="" src={attachment.previewUrl} />
+            <span className="filename-clip" title={attachment.name}>{attachment.name}</span>
+            <button aria-label="Remove attachment" className="btn-ghost" onClick={clearAttachment} type="button">Remove</button>
+          </div>
+        )}
+        {processingMedia && <p aria-live="polite" className="muted">Reading the attached file…</p>}
         {showSymbolToolbar && (
           <div className="symbol-toolbar">
             {symbols.map((symbol) => (

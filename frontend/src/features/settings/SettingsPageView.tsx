@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { apiRequest } from '../../services/api_client'
 import { getStoredTheme, persistTheme, type Theme } from '../../theme'
+import { preferenceChipLabel } from './learningPreferences'
 import '../planner/workspace-pages.css'
 
 interface Account { display_name?: string; full_name?: string; email: string; preferences?: Record<string, unknown> }
@@ -36,8 +37,9 @@ export default function SettingsPageView() {
     setError('')
     setSaved(false)
     try {
-      await apiRequest('/auth/preferences', { method: 'PATCH', body: JSON.stringify({ display_name: name.trim(), weekly_goal_hours: Number(goal), preferred_modality: modality, reminders_enabled: reminders }) })
+      const updated = await apiRequest<Account>('/auth/preferences', { method: 'PATCH', body: JSON.stringify({ display_name: name.trim(), weekly_goal_hours: Number(goal), preferred_modality: modality, reminders_enabled: reminders }) })
       persistTheme(theme)
+      setAccount(updated)
       setSaved(true)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to save preferences')
@@ -60,6 +62,12 @@ export default function SettingsPageView() {
       {account && (
         <form className="surface-card settings-form" onSubmit={(event) => void save(event)}>
           <h2>Profile and learning preferences</h2>
+          <p className="settings-adapt-note">
+            <span className="chip" title="AI tutoring adapts to your saved learning style and weekly goal">
+              {preferenceChipLabel(account.preferences)}
+            </span>
+            AI tutoring adapts to this saved learning style and weekly goal.
+          </p>
           <label>Email address<input disabled value={account.email} /></label>
           <label>Display name<input onChange={(event) => setName(event.target.value)} required value={name} /></label>
           <label>Weekly study goal (hours)<input max="168" min="1" onChange={(event) => setGoal(event.target.value)} required type="number" value={goal} /></label>

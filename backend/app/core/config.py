@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     openai_base_url: str = ""
     openai_api_key: str = ""
     openai_model: str = ""
+    openai_vision_model: str = ""
     openai_transcription_model: str = ""
     # Gemini configuration (alternative AI provider)
     gemini_api_key: str = ""

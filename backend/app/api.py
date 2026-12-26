@@ -3,8 +3,6 @@ import json
 import secrets
 import hashlib
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
-from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import httpx
@@ -13,8 +11,6 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from app.core.config import get_settings
 from app.core.database import engine, get_db
@@ -34,35 +30,25 @@ from app.learner_context import (
 from app.placement import placement_items_for_course, public_questions
 from app.shared.review_event import ReviewEvent
 from app.study_tools import EXPLAINERS, planner_recommendations, recommend_resources, search_materials
+from app.uploads import (
+    MATERIAL_EXTENSIONS,
+    classify_material,
+    decode_text_content,
+    detect_audio_media_type,
+    detect_image_media_type,
+    extract_pdf_text,
+    max_upload_bytes,
+    max_upload_label,
+    model_looks_vision_capable,
+    read_upload,
+    sanitize_filename,
+)
 
 settings = get_settings()
 
 
 def as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
-
-
-def has_pdf_signature(content: bytes) -> bool:
-    return content.startswith(b"%PDF-")
-
-
-def has_image_signature(content: bytes) -> bool:
-    return (
-        content.startswith(b"\xff\xd8\xff")
-        or content.startswith(b"\x89PNG\r\n\x1a\n")
-        or content.startswith((b"GIF87a", b"GIF89a"))
-        or (content.startswith(b"RIFF") and len(content) >= 12 and content[8:12] == b"WEBP")
-    )
-
-
-def validate_text_content(content: bytes) -> str:
-    try:
-        text = content.decode("utf-8-sig").strip()
-    except UnicodeDecodeError as error:
-        raise HTTPException(status_code=422, detail="Text uploads must be UTF-8 encoded") from error
-    if b"\x00" in content:
-        raise HTTPException(status_code=422, detail="The uploaded file is not valid UTF-8 text")
-    return text
 
 
 def fingerprint_payload(payload: Any) -> str:
@@ -296,8 +282,11 @@ async def provider_chat(
     *,
     provider_override: str | None = None,
     json_mode: bool = False,
+    model_override: str | None = None,
 ) -> str:
     base_url, key, model, provider = configured_ai(provider_override)
+    if model_override and provider == "openai":
+        model = model_override
     
     try:
         async with httpx.AsyncClient(timeout=60) as client:
@@ -403,6 +392,7 @@ async def provider_chat(
                 temperature,
                 provider_override="gemini",
                 json_mode=json_mode,
+                model_override=model_override,
             )
         raise HTTPException(
             status_code=502,
@@ -426,6 +416,7 @@ async def provider_chat(
                 temperature,
                 provider_override="gemini",
                 json_mode=json_mode,
+                model_override=model_override,
             )
         if json_mode and provider == "openai" and response.status_code == 400:
             return await provider_chat(
@@ -433,6 +424,7 @@ async def provider_chat(
                 temperature,
                 provider_override=provider_override,
                 json_mode=False,
+                model_override=model_override,
             )
         raise HTTPException(status_code=502, detail=_provider_http_error_detail(response.status_code, "AI"))
     
@@ -1255,6 +1247,17 @@ def get_progress(user: CurrentUser, db: Db, course_id: int | None = None) -> dic
     }
 
 
+@router.get("/api/uploads/limits")
+def upload_limits(user: CurrentUser) -> dict[str, Any]:
+    return {
+        "max_bytes": max_upload_bytes(),
+        "max_label": max_upload_label(),
+        "material_extensions": list(MATERIAL_EXTENSIONS),
+        "image_types": ["image/png", "image/jpeg", "image/gif", "image/webp"],
+        "audio_types": ["audio/webm", "audio/wav", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/flac"],
+    }
+
+
 @router.get("/api/materials")
 def list_materials(user: CurrentUser, db: Db, course_id: int | None = None) -> list[dict[str, Any]]:
     check_course(db, user.id, course_id)
@@ -1282,28 +1285,11 @@ def search_course_materials(
 @router.post("/api/materials", status_code=201)
 async def upload_material(user: CurrentUser, db: Db, file: UploadFile = File(...), course_id: int | None = None) -> dict[str, Any]:
     check_course(db, user.id, course_id)
-    content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
-    if len(content) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(status_code=413, detail=f"File exceeds the {settings.max_upload_mb} MB upload limit")
-    filename = Path(file.filename or "upload").name[:255]
+    content = await read_upload(file)
+    filename = sanitize_filename(file.filename)
     content_type = file.content_type or "application/octet-stream"
-    is_pdf = content_type == "application/pdf" or filename.lower().endswith(".pdf")
-    is_text = content_type.startswith("text/")
-    is_text_filename = filename.lower().endswith((".md", ".txt", ".csv"))
-    if is_pdf:
-        if not has_pdf_signature(content):
-            raise HTTPException(status_code=422, detail="The uploaded PDF has an invalid file signature")
-        try:
-            reader = PdfReader(BytesIO(content))
-            extracted_text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
-        except (PdfReadError, ValueError, TypeError, KeyError) as error:
-            raise HTTPException(status_code=422, detail="Could not read a valid PDF file") from error
-        if not extracted_text:
-            raise HTTPException(status_code=422, detail="PDF contains no extractable text; use OCR for image-only pages.")
-    elif is_text or is_text_filename:
-        extracted_text = validate_text_content(content)
-    else:
-        raise HTTPException(status_code=415, detail="Supported documents are PDF, TXT, Markdown and CSV.")
+    kind = classify_material(filename, content_type)
+    extracted_text = extract_pdf_text(content) if kind == "pdf" else decode_text_content(content)
     row = Material(owner_id=user.id, course_id=course_id, filename=filename, content_type=content_type, extracted_text=extracted_text, byte_size=len(content))
     db.add(row)
     db.commit()
@@ -1438,43 +1424,75 @@ async def generate_question(
     return {"id": question.id, "concept": question.concept, "prompt": question.prompt}
 
 
+def _gemini_fallback_available() -> bool:
+    return bool(settings.gemini_model and (settings.gemini_api_key or _is_gemini_key(settings.openai_api_key)))
+
+
 @router.post("/api/multimodal/ocr")
 async def recognize_image(user: CurrentUser, file: UploadFile = File(...)) -> dict[str, str]:
-    content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
-    if len(content) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(status_code=413, detail=f"File exceeds the {settings.max_upload_mb} MB upload limit")
-    media_type = file.content_type or ""
-    if not media_type.startswith("image/"):
+    content = await read_upload(file)
+    if not content:
+        raise HTTPException(status_code=422, detail="The uploaded image is empty")
+    media_type = detect_image_media_type(content)
+    if media_type is None:
+        declared = (file.content_type or "").split(";")[0].strip().lower()
+        if declared.startswith("image/"):
+            raise HTTPException(status_code=422, detail="The uploaded image has an invalid file signature")
         raise HTTPException(status_code=415, detail="Upload an image to recognize handwriting or equations")
-    if not has_image_signature(content):
-        raise HTTPException(status_code=422, detail="The uploaded image has an invalid file signature")
     data_url = f"data:{media_type};base64,{base64.b64encode(content).decode('ascii')}"
-    transcription = await provider_chat([{"role": "user", "content": [
+    messages = [{"role": "user", "content": [
         {"type": "text", "text": "Transcribe all visible text and math exactly. Use [unclear] where uncertain. Return plain text only."},
         {"type": "image_url", "image_url": {"url": data_url}},
-    ]}])
+    ]}]
+    _base_url, _key, model, provider = configured_ai()
+    vision_model = settings.openai_vision_model.strip()
+    if provider == "gemini":
+        transcription = await provider_chat(messages)
+    elif vision_model:
+        transcription = await provider_chat(messages, model_override=vision_model)
+    elif model_looks_vision_capable(model):
+        transcription = await provider_chat(messages)
+    elif settings.ai_provider.strip().lower() == "auto" and _gemini_fallback_available():
+        transcription = await provider_chat(messages, provider_override="gemini")
+    else:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Image OCR needs a vision-capable model. Set OPENAI_VISION_MODEL "
+                f"(for Groq, a vision model such as qwen/qwen3.8-27b). The configured chat model {model} does not accept images."
+            ),
+        )
     return {"transcription": transcription}
 
 
 @router.post("/api/multimodal/transcribe")
 async def transcribe_audio(user: CurrentUser, file: UploadFile = File(...)) -> dict[str, str]:
-    base_url, key, model, provider = configured_ai()
+    base_url, key, _model, provider = configured_ai()
     if provider == "gemini":
         raise HTTPException(
             status_code=501,
             detail="Audio transcription is not supported by the configured Gemini workflow. Configure an OpenAI-compatible transcription provider.",
         )
-    content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
-    if len(content) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(status_code=413, detail=f"File exceeds the {settings.max_upload_mb} MB upload limit")
-    filename = Path(file.filename or "recording.webm").name
+    transcription_model = settings.openai_transcription_model.strip()
+    if not transcription_model:
+        raise HTTPException(
+            status_code=503,
+            detail="Audio transcription needs OPENAI_TRANSCRIPTION_MODEL. For Groq, set whisper-large-v3-turbo.",
+        )
+    content = await read_upload(file)
+    if not content:
+        raise HTTPException(status_code=422, detail="The uploaded audio file is empty")
+    media_type = detect_audio_media_type(content)
+    if media_type is None:
+        raise HTTPException(status_code=422, detail="Upload a supported audio recording (WEBM, WAV, MP3, M4A, OGG, or FLAC)")
+    filename = sanitize_filename(file.filename, default="recording.webm")
     try:
         async with httpx.AsyncClient(timeout=120) as client:
             response = await client.post(
                 f"{base_url}/audio/transcriptions",
                 headers={"Authorization": f"Bearer {key}"},
-                data={"model": settings.openai_transcription_model or model},
-                files={"file": (filename, content, file.content_type or "application/octet-stream")},
+                data={"model": transcription_model},
+                files={"file": (filename, content, media_type)},
             )
     except httpx.RequestError as error:
         raise HTTPException(

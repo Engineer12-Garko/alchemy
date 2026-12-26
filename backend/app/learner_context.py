@@ -32,6 +32,15 @@ GENERIC_TUTOR_PILLS = {
     "test my understanding",
 }
 
+MATH_CHEMISTRY_FORMATTING = (
+    "Format every mathematical and chemical expression as standard LaTeX so the learner sees typeset formulas, "
+    "not raw backslash commands. Use $...$ for inline math and $$...$$ for display math. "
+    "Write powers as $x^2$ or $e^{-x}$, roots and fractions with LaTeX, and subscripts as $v_0$ or $a_{n-1}$. "
+    "Write chemistry as $\\ce{H2O}$, $\\ce{2H2 + O2 -> 2H2O}$, $\\ce{SO4^{2-}}$, or $\\text{C}_6\\text{H}_{12}\\text{O}_6$. "
+    "Put formulas such as H_2O inside math delimiters. "
+    "Do not emit broken escapes such as \\\\(x^2\\\\) or leave \\ce, \\frac, \\(, or \\[ visible in the reply."
+)
+
 METHOD_GUIDANCE = {
     "visual": (
         "Preferred learning method: Visual. Favor structured visual breakdowns, spatial analogies, "
@@ -178,7 +187,8 @@ def tutor_system_prompt(context: LearnerAIContext) -> str:
         "answer only as a tutor. "
         "Return only a JSON object with a non-empty string field reply and a suggestions array of 3 or 4 "
         "short follow-up prompts tailored to this exchange, the active course or topic, and the learner's "
-        "preferred learning method. Do not reuse generic labels such as Explain more simply.\n\n"
+        "preferred learning method. Do not reuse generic labels such as Explain more simply. "
+        f"{MATH_CHEMISTRY_FORMATTING}\n\n"
         f"{format_learner_profile_block(context)}"
     )
 
@@ -297,7 +307,8 @@ def question_generation_system_prompt(context: LearnerAIContext) -> str:
         "Return only a JSON object with non-empty string fields prompt, concept, answer, and explanation. "
         "The answer must be unambiguous and the explanation must justify it. Do not use markdown fences. "
         "Tailor the question framing, hinting, and explanation style to the learner profile below, "
-        "and match difficulty to the current mastery summary.\n\n"
+        "and match difficulty to the current mastery summary. "
+        f"{MATH_CHEMISTRY_FORMATTING}\n\n"
         f"{format_learner_profile_block(context)}"
     )
 
@@ -305,6 +316,7 @@ def question_generation_system_prompt(context: LearnerAIContext) -> str:
 def worked_solution_system_prompt(context: LearnerAIContext) -> str:
     return (
         "Provide a concise, correct worked solution for a university learner. "
-        "Match the worked-solution style to the learner's preferred learning method and current mastery.\n\n"
+        "Match the worked-solution style to the learner's preferred learning method and current mastery. "
+        f"{MATH_CHEMISTRY_FORMATTING}\n\n"
         f"{format_learner_profile_block(context)}"
     )

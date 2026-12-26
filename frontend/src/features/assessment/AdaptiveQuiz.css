@@ -53,6 +53,12 @@
   line-height: 1.4;
 }
 
+.quiz-prompt .rich-text,
+.quiz-live-result .rich-text {
+  font-family: inherit;
+  font-size: inherit;
+}
+
 .quiz-live-form,
 .quiz-optional-details,
 .quiz-disclose {

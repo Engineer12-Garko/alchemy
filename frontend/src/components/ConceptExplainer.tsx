@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import RichText from './RichText'
 
 export interface ExplainerStep {
   id: string
@@ -37,7 +38,7 @@ export default function ConceptExplainer({ explainer }: { explainer: ExplainerDa
       <header>
         <p className="concept-explainer__eyebrow">Interactive explainer</p>
         <h3>{explainer.title}</h3>
-        <p>{explainer.summary}</p>
+        <RichText text={explainer.summary} />
       </header>
 
       {explainer.widget === 'graph' && explainer.graph && (
@@ -91,7 +92,7 @@ export default function ConceptExplainer({ explainer }: { explainer: ExplainerDa
         {explainer.steps.map((step, index) => (
           <li className={index === stepIndex ? 'is-active' : ''} key={step.id}>
             <button onClick={() => setStepIndex(index)} type="button">{step.title}</button>
-            {index === stepIndex && <p>{step.detail}</p>}
+            {index === stepIndex && <RichText text={step.detail} />}
           </li>
         ))}
       </ol>

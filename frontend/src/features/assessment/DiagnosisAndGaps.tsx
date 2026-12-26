@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
 import ConceptExplainer, { type ExplainerData } from '../../components/ConceptExplainer'
+import RichText from '../../components/RichText'
 import '../../components/concept-explainer.css'
 import { apiRequest } from '../../services/api_client'
 import './DiagnosisAndGaps.css'
@@ -241,8 +242,9 @@ export default function DiagnosisAndGaps() {
               else void submitPlacement(event)
             }}>
               <p className="chip">{currentPlacement.concept} · Question {placementIndex + 1} of {placementQuestions.length}</p>
+              <div className="placement-prompt"><RichText text={currentPlacement.prompt} /></div>
               <label>
-                {currentPlacement.prompt}
+                Your answer
                 <input
                   onChange={(event) => setPlacementAnswers((current) => ({ ...current, [currentPlacement.question_id]: event.target.value }))}
                   required
@@ -303,10 +305,10 @@ export default function DiagnosisAndGaps() {
               <label>Recent difficulty (optional)<input onChange={(event) => setRecentError(event.target.value)} placeholder="e.g. missed a dependency branch" value={recentError} /></label>
               <button className="btn-primary" disabled={moduleBusy || !concept.trim()} type="submit">{moduleBusy ? 'Selecting method…' : 'Start method'}</button>
             </form>
-            {module && <article className="diagnosis-module-session"><h3>{module.method.replaceAll('_', ' ')}</h3><p>{module.rationale}</p><ol>{module.steps.map((step) => <li className={completedSteps.includes(step.id) ? 'is-complete' : ''} key={step.id}>{step.title}{completedSteps.includes(step.id) ? ' · Attempt submitted' : ''}</li>)}</ol>
-              {currentStep && <div className="diagnosis-step-entry"><label htmlFor="study-step-attempt">Your attempt for: {currentStep.title}</label><textarea id="study-step-attempt" onChange={(event) => setStepAttempt(event.target.value)} value={stepAttempt} /><button className="btn-primary" disabled={moduleBusy || !stepAttempt.trim()} onClick={() => void submitMethodStep(currentStep)} type="button">{moduleBusy ? 'Saving…' : 'Submit attempt'}</button></div>}
+            {module && <article className="diagnosis-module-session"><h3>{module.method.replaceAll('_', ' ')}</h3><RichText text={module.rationale} /><ol>{module.steps.map((step) => <li className={completedSteps.includes(step.id) ? 'is-complete' : ''} key={step.id}><RichText text={step.title} />{completedSteps.includes(step.id) ? ' · Attempt submitted' : ''}</li>)}</ol>
+              {currentStep && <div className="diagnosis-step-entry"><div className="diagnosis-step-prompt"><RichText text={currentStep.title} /></div><label htmlFor="study-step-attempt">Your attempt for this step</label><textarea id="study-step-attempt" onChange={(event) => setStepAttempt(event.target.value)} value={stepAttempt} /><button className="btn-primary" disabled={moduleBusy || !stepAttempt.trim()} onClick={() => void submitMethodStep(currentStep)} type="button">{moduleBusy ? 'Saving…' : 'Submit attempt'}</button></div>}
               {hasAttempt && <button className="btn-secondary" disabled={moduleBusy} onClick={() => void revealSolution()} type="button">{moduleBusy ? 'Loading…' : 'Reveal worked solution'}</button>}
-              {moduleSolution && <div className="diagnosis-solution"><h3>Worked solution</h3><p>{moduleSolution}</p></div>}
+              {moduleSolution && <div className="diagnosis-solution"><h3>Worked solution</h3><RichText text={moduleSolution} /></div>}
             </article>}
           </section>
         </>

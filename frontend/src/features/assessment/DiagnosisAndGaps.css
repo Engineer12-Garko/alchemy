@@ -33,6 +33,11 @@
   margin: 0;
 }
 
+.placement-prompt {
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+
 .placement-actions,
 .diagnosis-summary-heading {
   display: flex;

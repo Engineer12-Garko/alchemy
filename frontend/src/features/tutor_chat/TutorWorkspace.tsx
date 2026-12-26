@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import Icon from '../../components/Icon'
 import RichText from '../../components/RichText'
 import { ApiError, apiRequest } from '../../services/api_client'
+import { validateImageFile } from '../../services/uploads'
 import './tutor-workspace.css'
 
 type TutorMessage = { role: 'student' | 'tutor'; text: string }
@@ -24,6 +25,10 @@ const symbols = ['∇', '∂', '∫', '∑', '·', '⟨ , ⟩', '||v||', '\\frac
 
 function TutorWorkspace() {
   const navigateTo = useNavigate()
+  const outlet = useOutletContext<{ courseId: number | null } | null>()
+  const courseId = outlet?.courseId ?? null
+  const [searchParams] = useSearchParams()
+  const requestedMaterialId = Number(searchParams.get('material_id'))
   const [messages, setMessages] = useState<TutorMessage[]>([])
   const [draft, setDraft] = useState('')
   const [conversationId, setConversationId] = useState<string | null>(null)
@@ -43,6 +48,7 @@ function TutorWorkspace() {
   const [showSymbolToolbar, setShowSymbolToolbar] = useState(false)
   const [showTools, setShowTools] = useState(false)
   const [notice, setNotice] = useState('')
+  const [attachment, setAttachment] = useState<{ name: string; previewUrl: string } | null>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const mediaInputRef = useRef<HTMLInputElement>(null)
@@ -51,13 +57,14 @@ function TutorWorkspace() {
   useEffect(() => {
     let active = true
     Promise.all([
-      apiRequest<TutorSource[]>('/materials'),
-      apiRequest<TutorProgress>('/progress'),
+      apiRequest<TutorSource[]>(`/materials${courseId ? `?course_id=${courseId}` : ''}`),
+      apiRequest<TutorProgress>(`/progress${courseId ? `?course_id=${courseId}` : ''}`),
       apiRequest<TutorAccount>('/auth/me'),
     ]).then(([uploaded, summary, user]) => {
       if (!active) return
       setSources(uploaded)
-      setSelectedMaterialId(uploaded[0]?.id ?? null)
+      const requested = uploaded.find((source) => source.id === requestedMaterialId)
+      setSelectedMaterialId(requested?.id ?? uploaded[0]?.id ?? null)
       setProgress(summary)
       setAccount(user)
     }).catch((reason: unknown) => {
@@ -78,7 +85,11 @@ function TutorWorkspace() {
     }
     void restoreConversation()
     return () => { active = false }
-  }, [])
+  }, [courseId, requestedMaterialId])
+
+  useEffect(() => () => {
+    if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+  }, [attachment])
 
   useEffect(() => {
     const textarea = composerRef.current
@@ -191,9 +202,31 @@ function TutorWorkspace() {
     }
   }
 
+  const clearAttachment = () => {
+    setAttachment((current) => {
+      if (current?.previewUrl) URL.revokeObjectURL(current.previewUrl)
+      return null
+    })
+  }
+
   const transcribeImage = async (file: File) => {
+    const validationError = validateImageFile(file)
+    if (validationError) {
+      setChatError(validationError)
+      return
+    }
     setProcessingMedia(true)
     setChatError('')
+    let previewUrl = ''
+    try {
+      previewUrl = URL.createObjectURL(file)
+    } catch {
+      previewUrl = ''
+    }
+    setAttachment((current) => {
+      if (current?.previewUrl) URL.revokeObjectURL(current.previewUrl)
+      return { name: file.name, previewUrl }
+    })
     try {
       const form = new FormData()
       form.append('file', file)
@@ -348,9 +381,20 @@ function TutorWorkspace() {
 
       <form className="tutor-composer" onSubmit={sendMessage}>
         <div className="tutor-composer__context">
-          <span className="chip"><Icon name="menu_book" />{selectedSource?.filename ?? 'No source attached'}</span>
+          <span className="chip chip-filename" title={selectedSource?.filename}>
+            <Icon name="menu_book" />
+            <span className="filename-clip">{selectedSource?.filename ?? 'No source attached'}</span>
+          </span>
           <span className="chip">Socratic guidance</span>
         </div>
+        {attachment && (
+          <div className="tutor-attachment">
+            <img alt="" src={attachment.previewUrl} />
+            <span className="filename-clip" title={attachment.name}>{attachment.name}</span>
+            <button aria-label="Remove attachment" className="btn-ghost" onClick={clearAttachment} type="button">Remove</button>
+          </div>
+        )}
+        {processingMedia && <p aria-live="polite" className="muted">Reading the attached file…</p>}
         {showSymbolToolbar && (
           <div className="symbol-toolbar">
             {symbols.map((symbol) => (

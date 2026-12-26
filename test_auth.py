@@ -330,6 +330,34 @@ def main() -> int:
         )
         assert spoofed_image.status_code == 422, spoofed_image.text
 
+        empty_text = client.post(
+            "/api/materials",
+            headers=headers,
+            files={"file": ("empty.txt", b"", "text/plain")},
+        )
+        assert empty_text.status_code == 422, empty_text.text
+
+        latin1_text = client.post(
+            "/api/materials",
+            headers=headers,
+            files={"file": ("cafe.txt", "Café notes".encode("latin-1"), "text/plain")},
+        )
+        assert latin1_text.status_code == 201, latin1_text.text
+
+        octet_markdown = client.post(
+            "/api/materials",
+            headers=headers,
+            files={"file": ("notes.md", b"# Chain rule notes", "application/octet-stream")},
+        )
+        assert octet_markdown.status_code == 201, octet_markdown.text
+
+        octet_image = client.post(
+            "/api/multimodal/ocr",
+            headers=headers,
+            files={"file": ("handwriting.png", b"not an image", "application/octet-stream")},
+        )
+        assert octet_image.status_code == 415, octet_image.text
+
         valid_text = client.post(
             "/api/materials",
             headers=headers,
@@ -337,6 +365,9 @@ def main() -> int:
         )
         assert valid_text.status_code == 201, valid_text.text
         material_id = valid_text.json()["id"]
+        search = client.get("/api/materials/search?q=Chain%20rule", headers=headers)
+        assert search.status_code == 200, search.text
+        assert any(item["id"] == material_id for item in search.json()["results"])
 
         other_register = client.post(
             "/api/auth/register",

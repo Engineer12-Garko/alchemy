@@ -67,11 +67,12 @@ The Vite app talks to `http://127.0.0.1:8000/api` on localhost and to `/api` in 
 | `OPENAI_BASE_URL` | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1` |
 | `OPENAI_API_KEY` | OpenAI-compatible API key |
 | `OPENAI_MODEL` | Chat/completions model name |
-| `OPENAI_TRANSCRIPTION_MODEL` | Optional transcription model; falls back to `OPENAI_MODEL` |
+| `OPENAI_VISION_MODEL` | Vision-capable model for image OCR. Required when `OPENAI_MODEL` is text-only, e.g. Groq `openai/gpt-oss-120b` |
+| `OPENAI_TRANSCRIPTION_MODEL` | Speech-to-text model, e.g. Groq `whisper-large-v3-turbo`. Required for audio transcription |
 | `GEMINI_API_KEY` | Optional Gemini fallback key |
 | `GEMINI_MODEL` | Gemini model, e.g. `gemini-2.0-flash` |
 | `GEMINI_BASE_URL` | Gemini REST base URL |
-| `MAX_UPLOAD_MB` | Upload size limit |
+| `MAX_UPLOAD_MB` | Upload size limit. On Vercel the effective cap is 4 MB so requests stay under the 4.5 MB function body limit |
 
 `AI_PROVIDER=auto` prefers a complete OpenAI-compatible configuration (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`). If that path times out or returns a provider error and Gemini is configured, Alchemy falls back to Gemini.
 

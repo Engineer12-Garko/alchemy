@@ -293,6 +293,7 @@ svg {
 .chip {
   display: inline-flex;
   min-height: 32px;
+  min-width: 0;
   align-items: center;
   gap: 6px;
   padding: 0 10px;
@@ -302,6 +303,19 @@ svg {
   color: var(--text-muted);
   font-size: 13px;
   font-weight: 600;
+}
+
+.chip-filename {
+  max-width: min(100%, 18rem);
+}
+
+.filename-clip {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rich-text {

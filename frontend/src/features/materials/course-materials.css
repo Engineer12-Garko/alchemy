@@ -45,19 +45,38 @@
 .source-row {
   display: flex;
   width: 100%;
+  min-width: 0;
   align-items: flex-start;
   gap: 10px;
   padding: 12px;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
   text-align: left;
 }
 
+.materials-search-hits button {
+  flex-direction: column;
+  align-items: stretch;
+}
+
 .materials-search-hits span,
 .source-row span {
   display: grid;
+  min-width: 0;
+  flex: 1;
   gap: 4px;
+  overflow: hidden;
+}
+
+.filename-clip {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .materials-page,
@@ -83,8 +102,19 @@
 .materials-sources,
 .materials-viewer {
   display: grid;
+  min-width: 0;
   align-content: start;
   gap: 10px;
+}
+
+.materials-sources {
+  overflow: hidden;
+}
+
+.materials-viewer__heading > div {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .materials-sources__heading,
@@ -96,6 +126,31 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.materials-viewer__heading,
+.materials-viewer__actions {
+  flex-wrap: wrap;
+}
+
+.viewer-controls {
+  flex: 0 0 auto;
+  width: max-content;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.viewer-search {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.viewer-search input,
+.extracted-text {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .materials-sources h2,

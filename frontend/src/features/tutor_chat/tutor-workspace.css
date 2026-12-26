@@ -207,6 +207,25 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.tutor-attachment {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.tutor-attachment img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.tutor-attachment .filename-clip {
+  flex: 1;
 }
 
 .tutor-composer textarea {
@@ -295,7 +314,12 @@
   }
 
   .tutor-composer__context {
-    display: none;
+    display: flex;
+    max-width: 100%;
+  }
+
+  .tutor-composer__context .chip-filename {
+    max-width: 100%;
   }
 
   .tutor-toolbar__actions {

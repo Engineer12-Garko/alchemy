@@ -132,6 +132,66 @@ describe('TutorWorkspace', () => {
     expect(input.value).toBe('')
   })
 
+  it('typesets math and chemistry in follow-up pills and student bubbles', async () => {
+    const mathSuggestion = 'Explain why the substitution $x = y + \\frac{b}{4a}$ removes the cubic term.'
+    const chemistrySuggestion = 'Balance the reaction that produces \\ce{H2O}.'
+    const chatMessages: string[] = []
+    apiRequestMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/materials')) return []
+      if (path.startsWith('/progress')) return { attempts: 0, reviews_due: 0, mastery: [{ concept: 'completing the square', score: 42 }] }
+      if (path === '/auth/me') return { display_name: 'Ada' }
+      if (path === '/tutor/conversations') return []
+      if (path === '/tutor/chat') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { message?: string }
+        chatMessages.push(body.message ?? '')
+        if (chatMessages.length === 1) {
+          return {
+            conversation_id: 'conv-math',
+            reply: 'Depress the quartic, then solve the resolvent cubic.',
+            suggestions: [mathSuggestion, chemistrySuggestion],
+          }
+        }
+        return {
+          conversation_id: 'conv-math',
+          reply: 'The substitution recenters the polynomial.',
+          suggestions: [],
+        }
+      }
+      return {}
+    })
+
+    const visibleText = (element: HTMLElement) => {
+      const clone = element.cloneNode(true) as HTMLElement
+      clone.querySelectorAll('.katex-mathml, annotation').forEach((node) => node.remove())
+      return clone.textContent ?? ''
+    }
+
+    renderTutor()
+    expect(await screen.findByRole('heading', { name: /how can i help you study/i })).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText(/reply to alchemy tutor/i), 'How does Ferrari solve a quartic?')
+    await userEvent.click(screen.getByRole('button', { name: /send message/i }))
+
+    const mathPill = await screen.findByRole('button', { name: /explain why the substitution/i })
+    const chemistryPill = screen.getByRole('button', { name: /balance the reaction/i })
+    expect(mathPill.querySelector('.katex')).not.toBeNull()
+    expect(chemistryPill.querySelector('.katex')).not.toBeNull()
+    expect(mathPill.querySelector('p, div')).toBeNull()
+    expect(chemistryPill.querySelector('p, div')).toBeNull()
+    expect(visibleText(mathPill)).not.toContain('\\frac')
+    expect(visibleText(mathPill)).not.toContain('$')
+    expect(visibleText(chemistryPill)).not.toContain('\\ce')
+    expect(visibleText(chemistryPill)).not.toContain('$')
+
+    await userEvent.click(mathPill)
+    expect(chatMessages.at(-1)).toBe(mathSuggestion)
+    expect(await screen.findByText(/the substitution recenters the polynomial/i)).toBeInTheDocument()
+    const studentMessages = document.querySelectorAll('.chat-message--student')
+    const studentMessage = studentMessages[studentMessages.length - 1] as HTMLElement
+    expect(studentMessage.querySelector('.katex')).not.toBeNull()
+    expect(visibleText(studentMessage)).not.toContain('\\frac')
+    expect(visibleText(studentMessage)).not.toContain('$')
+  })
+
   it('truncates a long source chip and honors an attached material query', async () => {
     renderTutor('/ai-tutor?material_id=4')
     const chip = await screen.findByTitle(longName)

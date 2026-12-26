@@ -14,7 +14,7 @@ interface DiagnosisData {
 
 interface ModuleStep { id: string; title: string; locked: boolean }
 interface ActiveModule { method: string; rationale: string; sessionId: string; steps: ModuleStep[] }
-interface PlacementQuestion { question_id: string; concept: string; prompt: string }
+interface PlacementQuestion { question_id: string; concept: string; prompt: string; options?: string[]; hint?: string }
 interface PlacementResult {
   average_score: number
   mastery: Record<string, number>
@@ -241,16 +241,35 @@ export default function DiagnosisAndGaps() {
               if (placementIndex < placementQuestions.length - 1) setPlacementIndex((index) => index + 1)
               else void submitPlacement(event)
             }}>
-              <p className="chip">{currentPlacement.concept} · Question {placementIndex + 1} of {placementQuestions.length}</p>
+              <p className="chip"><RichText inline text={currentPlacement.concept} /> · Question {placementIndex + 1} of {placementQuestions.length}</p>
               <div className="placement-prompt"><RichText text={currentPlacement.prompt} /></div>
-              <label>
-                Your answer
-                <input
-                  onChange={(event) => setPlacementAnswers((current) => ({ ...current, [currentPlacement.question_id]: event.target.value }))}
-                  required
-                  value={currentAnswer}
-                />
-              </label>
+              {currentPlacement.options && currentPlacement.options.length > 0 ? (
+                <fieldset className="placement-options">
+                  <legend>Choose an answer</legend>
+                  {currentPlacement.options.map((option) => (
+                    <label className="placement-option" key={option}>
+                      <input
+                        checked={currentAnswer === option}
+                        name={`placement-${currentPlacement.question_id}`}
+                        onChange={() => setPlacementAnswers((current) => ({ ...current, [currentPlacement.question_id]: option }))}
+                        type="radio"
+                        value={option}
+                      />
+                      <RichText inline text={option} />
+                    </label>
+                  ))}
+                </fieldset>
+              ) : (
+                <label>
+                  Your answer
+                  <input
+                    onChange={(event) => setPlacementAnswers((current) => ({ ...current, [currentPlacement.question_id]: event.target.value }))}
+                    required
+                    value={currentAnswer}
+                  />
+                </label>
+              )}
+              {currentPlacement.hint && <div className="placement-hint"><RichText text={currentPlacement.hint} /></div>}
               <div className="placement-actions">
                 <button className="btn-secondary" disabled={placementIndex === 0} onClick={() => setPlacementIndex((index) => Math.max(0, index - 1))} type="button">Back</button>
                 <button className="btn-primary" disabled={placementBusy || !placementSessionId || !currentAnswer.trim()} type="submit">
@@ -262,8 +281,8 @@ export default function DiagnosisAndGaps() {
           {placementResult && (
             <div className="placement-result">
               <h3>Placement result: {placementResult.average_score}%</h3>
-              <p>Strengths: {placementResult.strengths.join(', ') || 'None identified yet'}.</p>
-              <p>Gaps to review: {placementResult.gaps.join(', ') || 'None identified at this level'}.</p>
+              <p>Strengths: {placementResult.strengths.length ? placementResult.strengths.map((item, index) => <span key={item}>{index > 0 ? ', ' : ''}<RichText inline text={item} /></span>) : 'None identified yet'}.</p>
+              <p>Gaps to review: {placementResult.gaps.length ? placementResult.gaps.map((item, index) => <span key={item}>{index > 0 ? ', ' : ''}<RichText inline text={item} /></span>) : 'None identified at this level'}.</p>
               <button className="btn-primary" disabled={placementBusy} onClick={() => void startNewPlacement()} type="button">Start new placement attempt</button>
             </div>
           )}
@@ -276,16 +295,16 @@ export default function DiagnosisAndGaps() {
           {diagnosisError && <p className="error-banner" role="alert">{diagnosisError}</p>}
           {!diagnosis && !diagnosisError && <p>Loading diagnostic results…</p>}
           {diagnosis && <>
-            {diagnosis.concepts.length === 0 ? <p className="empty-state">No concept-level evidence yet. Complete placement or a quiz first.</p> : diagnosis.concepts.map((item) => <article className="diagnosis-concept" key={item.concept}><div><strong>{item.concept}</strong><small>{item.attempts} event(s) · {item.errors} incorrect</small></div><b>{item.mastery === null ? 'Not scored' : `${item.mastery}%`}</b><span>{item.status.replaceAll('_', ' ')}</span></article>)}
+            {diagnosis.concepts.length === 0 ? <p className="empty-state">No concept-level evidence yet. Complete placement or a quiz first.</p> : diagnosis.concepts.map((item) => <article className="diagnosis-concept" key={item.concept}><div><strong><RichText inline text={item.concept} /></strong><small>{item.attempts} event(s) · {item.errors} incorrect</small></div><b>{item.mastery === null ? 'Not scored' : `${item.mastery}%`}</b><span>{item.status.replaceAll('_', ' ')}</span></article>)}
           </>}
           {recommendations.length > 0 && (
             <div className="diagnosis-resources">
               <h3>Recommended resources</h3>
               {recommendations.map((item) => (
                 <article className="resource-card" key={item.id}>
-                  <strong>{item.title}</strong>
-                  <small>{item.kind} · {item.concept}</small>
-                  <p>{item.reason}</p>
+                  <strong><RichText inline text={item.title} /></strong>
+                  <small>{item.kind} · <RichText inline text={item.concept} /></small>
+                  <RichText text={item.reason} />
                   <Link to={item.href}>Open</Link>
                 </article>
               ))}

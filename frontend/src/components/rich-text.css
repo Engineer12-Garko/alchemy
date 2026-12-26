@@ -133,3 +133,25 @@
 .rich-text .katex-error {
   color: var(--danger);
 }
+
+.rich-text--inline {
+  display: inline;
+  gap: 0;
+  overflow-wrap: anywhere;
+}
+
+.rich-text--inline .katex {
+  font-size: 1em;
+}
+
+.rich-text--inline .katex-display {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.rich-text--inline .katex-display > .katex {
+  display: inline;
+  text-align: inherit;
+}

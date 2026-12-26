@@ -255,7 +255,7 @@ function TutorWorkspace() {
         const lastMessage = history.at(-1)
         return {
           id,
-          preview: firstQuestion.replace(/\s+/g, ' ').slice(0, 100),
+          preview: firstQuestion.replace(/\s+/g, ' ').trim(),
           updatedAt: lastMessage?.created_at ?? '',
         }
       }))
@@ -330,7 +330,9 @@ function TutorWorkspace() {
               <p>Ask a question, paste your work, or start from a prompt tied to this course.</p>
               <div className="tutor-starters">
                 {starterChips.map((chip) => (
-                  <button disabled={sending} key={chip} onClick={() => chooseTutorAction(chip)} type="button">{chip}</button>
+                  <button disabled={sending} key={chip} onClick={() => chooseTutorAction(chip)} type="button">
+                    <RichText inline text={chip} />
+                  </button>
                 ))}
               </div>
             </div>
@@ -340,7 +342,7 @@ function TutorWorkspace() {
             <article className={`chat-message chat-message--${message.role}`} key={`${message.role}-${index}`}>
               <div className="chat-message__meta">{message.role === 'student' ? (account?.display_name ?? account?.full_name ?? 'You') : 'Alchemy Tutor'}</div>
               <div className="chat-message__body">
-                {message.role === 'tutor' ? <RichText text={message.text} /> : <p>{message.text}</p>}
+                <RichText text={message.text} />
               </div>
             </article>
           ))}
@@ -351,7 +353,7 @@ function TutorWorkspace() {
             <div className="tutor-actions">
               {suggestions.map((suggestion) => (
                 <button key={suggestion} onClick={() => chooseTutorAction(suggestion)} type="button">
-                  {suggestion}
+                  <RichText inline text={suggestion} />
                 </button>
               ))}
             </div>
@@ -446,7 +448,7 @@ function TutorWorkspace() {
             {!loadingHistory && conversationSummaries.length === 0 && <p>No saved conversations yet. Start a chat to build your history.</p>}
             {!loadingHistory && conversationSummaries.map((conversation) => (
               <button className={`session-log-entry${conversation.id === conversationId ? ' is-current' : ''}`} disabled={loadingHistory} key={conversation.id} onClick={() => void selectConversation(conversation.id)} type="button">
-                <strong>{conversation.preview}</strong>
+                <strong><RichText inline text={conversation.preview} /></strong>
                 <span>{conversation.updatedAt ? new Date(conversation.updatedAt).toLocaleString() : 'Date unavailable'}{conversation.id === conversationId ? ' · Current' : ''}</span>
               </button>
             ))}

@@ -8,6 +8,8 @@ interface PracticeQuestion {
   id: string
   concept: string
   prompt: string
+  hint?: string
+  options?: string[]
 }
 
 interface QuizResult {
@@ -222,34 +224,66 @@ export default function AdaptiveQuiz() {
 
       {question && <section aria-labelledby="quiz-question-title" className="quiz-question-card surface-card">
         <div className="quiz-question-meta">
-          <span className="chip">{question.concept}</span>
+          <span className="chip"><RichText inline text={question.concept} /></span>
         </div>
         <div className="quiz-prompt" id="quiz-question-title"><RichText text={question.prompt} /></div>
 
         <form className="quiz-live-form" onSubmit={(event) => void submitAnswer(event)}>
-          <label htmlFor="quiz-live-answer">Final answer</label>
-          <div className="quiz-live-answer">
-            <input
-              autoComplete="off"
-              id="quiz-live-answer"
-              onChange={(event) => {
-                setAnswer(event.target.value)
-                setAttemptId(crypto.randomUUID())
-              }}
-              placeholder="Type your answer"
-              required
-              value={answer}
-            />
-            <button className="btn-primary" disabled={submitting} type="submit">
+          {question.options && question.options.length > 0 ? (
+            <fieldset className="quiz-options">
+              <legend>Choose an answer</legend>
+              {question.options.map((option) => (
+                <label className="quiz-option" key={option}>
+                  <input
+                    checked={answer === option}
+                    name="quiz-live-option"
+                    onChange={() => {
+                      setAnswer(option)
+                      setAttemptId(crypto.randomUUID())
+                    }}
+                    type="radio"
+                    value={option}
+                  />
+                  <RichText inline text={option} />
+                </label>
+              ))}
+            </fieldset>
+          ) : (
+            <>
+              <label htmlFor="quiz-live-answer">Final answer</label>
+              <div className="quiz-live-answer">
+                <input
+                  autoComplete="off"
+                  id="quiz-live-answer"
+                  onChange={(event) => {
+                    setAnswer(event.target.value)
+                    setAttemptId(crypto.randomUUID())
+                  }}
+                  placeholder="Type your answer"
+                  required
+                  value={answer}
+                />
+                <button className="btn-primary" disabled={submitting} type="submit">
+                  {submitting ? 'Checking…' : 'Check answer'}
+                </button>
+              </div>
+            </>
+          )}
+          {question.options && question.options.length > 0 && (
+            <button className="btn-primary" disabled={submitting || !answer.trim()} type="submit">
               {submitting ? 'Checking…' : 'Check answer'}
             </button>
-          </div>
+          )}
 
           <div className="quiz-disclose">
             <button className="btn-ghost" onClick={() => { setShowHint((open) => !open); if (!showHint) setAssistanceCondition('hint-assisted') }} type="button">
               {showHint ? 'Hide hint' : 'Need a hint?'}
             </button>
-            {showHint && <p className="quiz-hint">Restate the question in your own words, then write the first relationship you know before substituting numbers.</p>}
+            {showHint && (
+              <div className="quiz-hint">
+                <RichText text={question.hint?.trim() || 'Restate the question in your own words, then write the first relationship you know before substituting numbers.'} />
+              </div>
+            )}
           </div>
 
           <details className="quiz-optional-details">

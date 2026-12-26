@@ -76,7 +76,9 @@
   flex-direction: column;
   gap: 18px;
   overflow: auto;
-  padding: 8px 4px 16px;
+  padding: 24px 8px 36px;
+  scroll-padding-top: 24px;
+  scroll-padding-bottom: 36px;
 }
 
 .tutor-thread .error-banner {
@@ -153,6 +155,10 @@
   border: 1px solid var(--border);
 }
 
+.chat-message--tutor .chat-message__body {
+  max-width: min(100%, 720px);
+}
+
 .chat-message--student .chat-message__body {
   background: var(--brand-tint);
   border-color: transparent;
@@ -191,7 +197,7 @@
   display: grid;
   gap: 8px;
   width: min(100%, var(--w-chat));
-  margin: 0 auto;
+  margin: 12px auto 0;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 24px;
@@ -273,6 +279,12 @@
     height: calc(100vh - var(--h-topbar) - var(--h-bottom-nav));
     min-height: 0;
     padding: 12px 12px 8px;
+  }
+
+  .tutor-thread {
+    padding: 20px 4px 32px;
+    scroll-padding-top: 20px;
+    scroll-padding-bottom: 32px;
   }
 
   .tutor-empty {

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
+import RichText from '../../components/RichText'
 import { ApiError, apiRequest } from '../../services/api_client'
 import './AdaptiveQuiz.css'
 
@@ -223,7 +224,7 @@ export default function AdaptiveQuiz() {
         <div className="quiz-question-meta">
           <span className="chip">{question.concept}</span>
         </div>
-        <p className="quiz-prompt" id="quiz-question-title">{question.prompt}</p>
+        <div className="quiz-prompt" id="quiz-question-title"><RichText text={question.prompt} /></div>
 
         <form className="quiz-live-form" onSubmit={(event) => void submitAnswer(event)}>
           <label htmlFor="quiz-live-answer">Final answer</label>
@@ -284,7 +285,7 @@ export default function AdaptiveQuiz() {
             <strong>{result.correct ? 'Correct' : 'Review your answer'}</strong>
             <b>{result.score}%</b>
           </div>
-          <p>{result.feedback}</p>
+          <RichText text={result.feedback} />
           <small>
             Final answer: {result.value_correct ? 'correct' : 'incorrect'}
             {result.reasoning_complete !== null ? ` · Working: ${result.reasoning_complete ? 'complete' : 'needs another step'}` : ''}

@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.learner_context import load_learner_ai_context, planner_pacing
 from app.models import Course, LearningEvent, Material, PlannerTask, ReviewItem, utc_now
 from app.modules_dev1.learner_model.service import LearnerModelService
 
@@ -236,6 +237,8 @@ def recommend_resources(db: Session, user_id: str, course_id: int | None) -> lis
 def planner_recommendations(db: Session, user_id: str, course_id: int | None) -> dict[str, Any]:
     now = utc_now()
     recommendations: list[dict[str, Any]] = []
+    learner_context = load_learner_ai_context(db, user_id, course_id)
+    pacing = planner_pacing(learner_context.weekly_study_goal_hours)
     weak = LearnerModelService.get_weak_concepts(db, user_id, limit=5)
     if course_id is not None:
         weak = [item for item in weak if item.course_id in {course_id, None}]
@@ -243,10 +246,14 @@ def planner_recommendations(db: Session, user_id: str, course_id: int | None) ->
         recommendations.append({
             "source": "gap",
             "title": f"Repair {item.concept_name}",
-            "reason": f"Learner-model mastery is {round(item.mastery_score * 100)}% after unaided evidence.",
+            "reason": (
+                f"Learner-model mastery is {round(item.mastery_score * 100)}% after unaided evidence. "
+                f"Fit this into a {pacing['weekly_goal_hours']}h weekly study goal "
+                f"(~{pacing['suggested_daily_minutes']} min/day)."
+            ),
             "concept": item.concept_name,
             "priority": 1,
-            "duration_minutes": 25,
+            "duration_minutes": pacing["gap_duration_minutes"],
             "href": "/diagnosis",
         })
     review_query = select(ReviewItem).where(ReviewItem.owner_id == user_id)
@@ -258,10 +265,14 @@ def planner_recommendations(db: Session, user_id: str, course_id: int | None) ->
             recommendations.append({
                 "source": "review",
                 "title": f"Review {review.concept}",
-                "reason": "This FSRS card is due.",
+                "reason": (
+                    f"This FSRS card is due. Keep the session near "
+                    f"{pacing['review_duration_minutes']} minutes to stay inside the "
+                    f"{pacing['weekly_goal_hours']}h weekly study goal."
+                ),
                 "concept": review.concept,
                 "priority": 2,
-                "duration_minutes": 15,
+                "duration_minutes": pacing["review_duration_minutes"],
                 "href": "/progress",
             })
     task_query = select(PlannerTask).where(PlannerTask.owner_id == user_id, PlannerTask.completed.is_(False))
@@ -290,4 +301,11 @@ def planner_recommendations(db: Session, user_id: str, course_id: int | None) ->
                 "task_id": task.id,
             })
     recommendations.sort(key=lambda item: (item["priority"], item["title"]))
-    return {"generated_at": now.isoformat(), "recommendations": recommendations[:12]}
+    return {
+        "generated_at": now.isoformat(),
+        "weekly_goal_hours": pacing["weekly_goal_hours"],
+        "suggested_daily_minutes": pacing["suggested_daily_minutes"],
+        "suggested_weekly_minutes": pacing["suggested_weekly_minutes"],
+        "preferred_learning_method": learner_context.preferred_learning_method_label,
+        "recommendations": recommendations[:12],
+    }

@@ -32,6 +32,8 @@ export default function StudyPlannerPage() {
   const [saving, setSaving] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<PlannerTask | null>(null)
   const [recommendations, setRecommendations] = useState<PlannerRecommendation[]>([])
+  const [weeklyGoalHours, setWeeklyGoalHours] = useState<number | null>(null)
+  const [suggestedDailyMinutes, setSuggestedDailyMinutes] = useState<number | null>(null)
   const [kind, setKind] = useState<'study' | 'exam' | 'deadline'>('study')
   const [showForm, setShowForm] = useState(false)
   const [tab, setTab] = useState<'schedule' | 'exams'>('schedule')
@@ -50,8 +52,13 @@ export default function StudyPlannerPage() {
       .then((data) => { if (active) setTasks(data) })
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : 'Unable to load planner tasks') })
       .finally(() => { if (active) setLoading(false) })
-    apiRequest<{ recommendations: PlannerRecommendation[] }>(`/planner/recommendations${courseId ? `?course_id=${courseId}` : ''}`)
-      .then((data) => { if (active) setRecommendations(data.recommendations) })
+    apiRequest<{ recommendations: PlannerRecommendation[]; weekly_goal_hours?: number; suggested_daily_minutes?: number }>(`/planner/recommendations${courseId ? `?course_id=${courseId}` : ''}`)
+      .then((data) => {
+        if (!active) return
+        setRecommendations(data.recommendations)
+        setWeeklyGoalHours(data.weekly_goal_hours ?? null)
+        setSuggestedDailyMinutes(data.suggested_daily_minutes ?? null)
+      })
       .catch(() => undefined)
     return () => { active = false }
   }, [courseId])
@@ -147,6 +154,9 @@ export default function StudyPlannerPage() {
 
       <section className="surface-card planner-hero">
         <p className="page-kicker">What to study next</p>
+        {weeklyGoalHours !== null && suggestedDailyMinutes !== null && (
+          <p className="muted">Paced for your {weeklyGoalHours}h weekly goal · about {suggestedDailyMinutes} min/day</p>
+        )}
         {next ? (
           <>
             <h2>{next.title}</h2>

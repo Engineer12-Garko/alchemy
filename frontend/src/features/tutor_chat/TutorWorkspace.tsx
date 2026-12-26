@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useOutletContext } from 'react-router-dom'
 import Icon from '../../components/Icon'
 import RichText from '../../components/RichText'
 import { ApiError, apiRequest } from '../../services/api_client'
+import { preferenceChipLabel } from '../settings/learningPreferences'
 import './tutor-workspace.css'
 
 type TutorMessage = { role: 'student' | 'tutor'; text: string }
@@ -10,7 +11,7 @@ type TutorHistoryMessage = { role: string; content: string; created_at: string }
 type TutorConversationSummary = { id: string; preview: string; updatedAt: string }
 interface TutorSource { id: number; filename: string; byte_size: number }
 interface TutorProgress { attempts: number; reviews_due: number; mastery: { concept: string; score: number }[] }
-interface TutorAccount { display_name?: string; full_name?: string }
+interface TutorAccount { display_name?: string; full_name?: string; preferences?: Record<string, unknown> }
 
 const tutorActions = [
   { icon: 'auto_stories', label: 'Explain more simply' },
@@ -24,6 +25,8 @@ const symbols = ['∇', '∂', '∫', '∑', '·', '⟨ , ⟩', '||v||', '\\frac
 
 function TutorWorkspace() {
   const navigateTo = useNavigate()
+  const outlet = useOutletContext<{ courseId: number | null } | null>()
+  const courseId = outlet?.courseId ?? null
   const [messages, setMessages] = useState<TutorMessage[]>([])
   const [draft, setDraft] = useState('')
   const [conversationId, setConversationId] = useState<string | null>(null)
@@ -114,7 +117,7 @@ function TutorWorkspace() {
     try {
       const result = await apiRequest<{ conversation_id: string; reply: string }>('/tutor/chat', {
         method: 'POST',
-        body: JSON.stringify({ conversation_id: conversationId, message: text, material_id: selectedMaterialId }),
+        body: JSON.stringify({ conversation_id: conversationId, message: text, material_id: selectedMaterialId, course_id: courseId }),
       })
       setConversationId(result.conversation_id)
       setProviderStatus('available')
@@ -276,6 +279,9 @@ function TutorWorkspace() {
           <span aria-live="polite" className={`socratic-mode is-${providerStatus}`}>
             <i />
             {providerStatus === 'available' ? 'Socratic mode' : providerStatus === 'unavailable' ? 'Tutor unavailable' : 'Socratic tutor'}
+          </span>
+          <span className="chip" title="AI tutoring adapts to your saved learning style and weekly goal">
+            {preferenceChipLabel(account?.preferences)}
           </span>
           <button className="btn-secondary" onClick={() => void openConversationHistory()} type="button">History</button>
           <button className="btn-ghost" onClick={startNewChat} type="button">New chat</button>

@@ -106,7 +106,7 @@ function CourseMaterials() {
     try {
       const result = await apiRequest<{ reply: string }>('/tutor/chat', {
         method: 'POST',
-        body: JSON.stringify({ message: trimmedQuery, material_id: selectedMaterialId }),
+        body: JSON.stringify({ message: trimmedQuery, material_id: selectedMaterialId, course_id: courseId }),
       })
       setSubmittedQuestion(result.reply)
       setQuery('')

@@ -23,8 +23,11 @@ from app.models import AssessmentAttempt, Course, LearningEvent, Material, Place
 from app.modules_dev1.auth.router import get_current_user as require_user
 from app.modules_dev1.learner_model.service import LearnerModelService
 from app.learner_context import (
+    fallback_tutor_suggestions,
     load_learner_ai_context,
+    parse_tutor_completion,
     question_generation_system_prompt,
+    resolve_tutor_suggestions,
     tutor_system_prompt,
     worked_solution_system_prompt,
 )
@@ -1344,19 +1347,36 @@ async def tutor_chat(payload: TutorRequest, user: CurrentUser, db: Db) -> dict[s
         })
         messages.append({"role": "assistant", "content": "Understood. I have read the uploaded source and will use it as reference material only."})
     messages.append({"role": "user", "content": payload.message})
-    reply = await provider_chat(messages)
+    raw_reply = await provider_chat(messages)
+    reply, model_suggestions = parse_tutor_completion(raw_reply)
+    suggestions = resolve_tutor_suggestions(payload.message, reply, learner_context, model_suggestions)
     db.add_all([
         TutorMessage(owner_id=user.id, conversation_id=conversation_id, role="user", content=payload.message),
         TutorMessage(owner_id=user.id, conversation_id=conversation_id, role="assistant", content=reply),
     ])
     db.commit()
-    return {"conversation_id": conversation_id, "reply": reply}
+    return {"conversation_id": conversation_id, "reply": reply, "suggestions": suggestions}
 
 
 @router.get("/api/tutor/conversations/{conversation_id}")
 def tutor_history(conversation_id: str, user: CurrentUser, db: Db) -> list[dict[str, Any]]:
     rows = db.scalars(select(TutorMessage).where(TutorMessage.owner_id == user.id, TutorMessage.conversation_id == conversation_id).order_by(TutorMessage.created_at)).all()
     return [{"role": row.role, "content": row.content, "created_at": row.created_at} for row in rows]
+
+
+@router.get("/api/tutor/conversations/{conversation_id}/suggestions")
+def tutor_conversation_suggestions(conversation_id: str, user: CurrentUser, db: Db) -> dict[str, Any]:
+    rows = db.scalars(
+        select(TutorMessage)
+        .where(TutorMessage.owner_id == user.id, TutorMessage.conversation_id == conversation_id)
+        .order_by(TutorMessage.created_at)
+    ).all()
+    if not rows:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    last_user = next((row.content for row in reversed(rows) if row.role == "user"), "")
+    last_reply = next((row.content for row in reversed(rows) if row.role == "assistant"), "")
+    learner_context = load_learner_ai_context(db, user.id)
+    return {"suggestions": fallback_tutor_suggestions(last_user, last_reply, learner_context)}
 
 
 @router.get("/api/tutor/conversations")

@@ -4,20 +4,19 @@ import httpx
 import pytest
 import respx
 
-from app.core.config import get_settings
+from app.api import settings as api_settings
 
 
 @pytest.fixture
 def openai_settings(monkeypatch):
-    settings = get_settings()
-    monkeypatch.setattr(settings, "ai_provider", "openai")
-    monkeypatch.setattr(settings, "openai_base_url", "https://api.openai.test/v1")
-    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
-    monkeypatch.setattr(settings, "openai_model", "gpt-test")
-    monkeypatch.setattr(settings, "openai_transcription_model", "whisper-test")
-    monkeypatch.setattr(settings, "gemini_api_key", "")
-    monkeypatch.setattr(settings, "gemini_model", "")
-    return settings
+    monkeypatch.setattr(api_settings, "ai_provider", "openai")
+    monkeypatch.setattr(api_settings, "openai_base_url", "https://api.openai.test/v1")
+    monkeypatch.setattr(api_settings, "openai_api_key", "sk-test")
+    monkeypatch.setattr(api_settings, "openai_model", "gpt-test")
+    monkeypatch.setattr(api_settings, "openai_transcription_model", "whisper-test")
+    monkeypatch.setattr(api_settings, "gemini_api_key", "")
+    monkeypatch.setattr(api_settings, "gemini_model", "")
+    return api_settings
 
 
 def _chat_response(content: str) -> httpx.Response:

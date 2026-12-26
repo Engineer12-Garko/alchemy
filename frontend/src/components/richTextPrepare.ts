@@ -1,10 +1,13 @@
+import { salvageTutorReply } from './tutorReplySalvage'
+
 const LATEX_INLINE_DELIMITER = /\\{1,2}\(([^\n]+?)\\{1,2}\)/g
 const LATEX_DISPLAY_DELIMITER = /\\{1,2}\[([\s\S]+?)\\{1,2}\]/g
 const LATEX_SYNTAX = /\\[a-zA-Z]|[_^{}]/
 const BLANK_LINE = /\n[ \t]*\n/
-const ADJACENT_WORDS = /[A-Za-z]{3,}\s+[A-Za-z]{3,}/
+const ADJACENT_WORDS = /[A-Za-z]{2,}\s+[A-Za-z]{2,}/
 const TRAILING_OPERATOR = /[-+*/=<>,;:([\u2013\u2014\u2212]$/
 const CODE_PLACEHOLDER = /@@ALCHEMY_CODE_SLOT_(\d+)@@/g
+const MATH_LIKE = /[0-9=+\-*/^_<>]|\\[A-Za-z]|[α-ωΑ-Ω]/
 
 function protectCode(text: string): { text: string; slots: string[] } {
   const slots: string[] = []
@@ -123,12 +126,31 @@ function endsOnOperator(body: string): boolean {
   return TRAILING_OPERATOR.test(body)
 }
 
+function looksLikeProse(body: string): boolean {
+  const trimmed = body.trim()
+  if (!trimmed || MATH_LIKE.test(trimmed) || LATEX_SYNTAX.test(trimmed)) return false
+  return ADJACENT_WORDS.test(trimmed)
+}
+
 function isMathBody(body: string): boolean {
   if (body.length === 0) return false
   if (BLANK_LINE.test(body)) return false
   if (endsMidSentence(body) || endsOnOperator(body)) return false
+  if (looksLikeProse(body)) return false
   if (LATEX_SYNTAX.test(body)) return true
   return !ADJACENT_WORDS.test(body)
+}
+
+export function normalizeSpacedDollarMath(text: string): string {
+  return text
+    .replace(/\$\$\s*([\s\S]*?)\s*\$\$/g, (_, body: string) => `$$\n${body.trim()}\n$$`)
+    .replace(/(^|[^$])\$\s+([^$\n]+?)\s+\$(?!\$)/g, (_, prefix: string, body: string) => `${prefix}$${body.trim()}$`)
+    .replace(/(^|[^$])\$\s+([^$\n]+?)\$(?!\$)/g, (_, prefix: string, body: string) => `${prefix}$${body.trim()}$`)
+    .replace(/(^|[^$])\$([^$\n]+?)\s+\$(?!\$)/g, (_, prefix: string, body: string) => `${prefix}$${body.trim()}$`)
+}
+
+export function isolateDisplayMath(text: string): string {
+  return text.replace(/([^\n])\$\$/g, '$1\n$$').replace(/\$\$([^\n])/g, '$$\n$1')
 }
 
 function opensCurrencyAmount(text: string, index: number): boolean {
@@ -166,7 +188,13 @@ export function escapeCurrencyDollars(text: string): string {
       index = verbatimEnd
       continue
     }
-    out += opensCurrencyAmount(text, index) ? '\\$' : '$'
+    if (opensCurrencyAmount(text, index)) {
+      out += '\\$'
+    } else {
+      const close = findClosingDollar(text, index)
+      const body = close === -1 ? text.slice(index + 1) : text.slice(index + 1, close)
+      out += looksLikeProse(body) || close === -1 ? '\\$' : '$'
+    }
     index += 1
   }
 
@@ -188,10 +216,15 @@ export function escapeTableMathPipes(text: string): string {
 }
 
 export function prepareRichText(source: string): string {
-  const normalized = source.replace(/\r\n/g, '\n')
+  const salvaged = salvageTutorReply(source)
+  const normalized = salvaged.replace(/\r\n/g, '\n')
   const { text, slots } = protectCode(normalized)
   const prepared = escapeTableMathPipes(
-    wrapBareMhchemCommands(escapeCurrencyDollars(rewriteLatexBracketDelimiters(text))),
+    wrapBareMhchemCommands(
+      escapeCurrencyDollars(
+        isolateDisplayMath(normalizeSpacedDollarMath(rewriteLatexBracketDelimiters(text))),
+      ),
+    ),
   )
   return restoreCode(prepared, slots)
 }

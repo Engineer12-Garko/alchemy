@@ -10,6 +10,7 @@ import {
   STUDY_PROMPT_MARKDOWN,
 } from './richTextFixtures'
 import { escapeCurrencyDollars, prepareRichText, rewriteLatexBracketDelimiters, wrapBareMhchemCommands } from './richTextPrepare'
+import { salvageTutorReply } from './tutorReplySalvage'
 
 function visibleText(container: HTMLElement): string {
   const clone = container.cloneNode(true) as HTMLElement
@@ -155,6 +156,52 @@ describe('RichText', () => {
     )
     expect(container.querySelector('table')).not.toBeNull()
     expect(container.querySelector('.katex-display')).not.toBeNull()
+    expectNoRawMarkup(container)
+  })
+
+  it('renders spaced inline math without swallowing nearby prose', () => {
+    const { container } = render(
+      <RichText text={'Solve $ x^4 - 6x^3 + 11x^2 - 6x = 0 $ now. We first shift $x$ so the $x^3$ term disappears.'} />,
+    )
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(3)
+    expect(visibleText(container)).toContain('so the')
+    expect(visibleText(container)).toContain('term disappears')
+    expect(container.querySelector('.katex-error')).toBeNull()
+    expect(visibleText(container)).not.toContain('$')
+  })
+
+  it('salvages a leaked tutor JSON envelope and typesets the Ferrari derivation', () => {
+    const leaked = `{
+  "reply": "Let’s finish the Ferrari-style solution for the quartic\\n$ x^4-6x^3+11x^2-6x=0 \\nby **(1) finding a numeric root of the resolvent cubic**.\\n\\nWe first shift $x$ so the $x^3$ term disappears:\\n$x = y - \\\\frac{b}{4a}$\\n\\n$$z^3-\\\\frac{5}{4}z^2-\\\\frac{1}{16}z+\\\\frac{3}{64}=0$$\\n\\nChemistry: $\\\\ce{2H2 + O2 -> 2H2O}$",
+  "suggestions": ["Find a numeric root", "Build the quadratics", "Check with a calculator"]
+}`
+    expect(salvageTutorReply(leaked)).not.toMatch(/"reply"/)
+    expect(salvageTutorReply(leaked)).toContain('\\frac{b}{4a}')
+    const { container } = render(<RichText text={leaked} />)
+    const visible = visibleText(container)
+    expect(visible).not.toContain('"reply"')
+    expect(visible).not.toContain('\\n')
+    expect(visible).not.toContain('\\frac')
+    expect(visible).toContain('so the')
+    expect(visible).toContain('term disappears')
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(4)
+    expect(container.querySelector('.katex-error')).toBeNull()
+    expect(container.querySelector('strong')?.textContent).toMatch(/finding a numeric root/)
+  })
+
+  it('renders multi-equation derivations, tables, and chemistry together', () => {
+    const mixed = `| Step | Equation |
+| --- | --- |
+| Depress | $x = y - \\frac{b}{4a}$ |
+| Resolvent | $z^3-\\frac{p}{2}z^2-rz+\\frac{pr}{2}-\\frac{q^2}{8}=0$ |
+
+The formula is $$64z^3-80z^2-4z+3=0$$ and the combustion is $\\ce{2H2 + O2 -> 2H2O}$.
+A matrix is $\\begin{pmatrix}1 & 0\\\\ 0 & 1\\end{pmatrix}$.`
+    const { container } = render(<RichText text={mixed} />)
+    expect(container.querySelector('table')).not.toBeNull()
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(4)
+    expect(visibleText(container)).not.toContain('\\ce')
+    expect(visibleText(container)).not.toContain('\\frac')
     expectNoRawMarkup(container)
   })
 })

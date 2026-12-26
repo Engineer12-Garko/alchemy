@@ -64,6 +64,7 @@ export default function AdaptiveQuiz() {
   const [assistanceCondition, setAssistanceCondition] = useState<'unaided' | 'hint-assisted' | 'ai-assisted'>('unaided')
   const [attemptId, setAttemptId] = useState(() => crypto.randomUUID())
   const [showGenerator, setShowGenerator] = useState(false)
+  const [showHint, setShowHint] = useState(false)
 
   useEffect(() => {
     if (!courseId) return
@@ -101,6 +102,7 @@ export default function AdaptiveQuiz() {
       setQuestion(generated)
       setAnswer('')
       setWork('')
+      setShowHint(false)
       setAttemptId(crypto.randomUUID())
     } catch (reason) {
       setError(asError(reason, 'Unable to generate a question'))
@@ -137,18 +139,28 @@ export default function AdaptiveQuiz() {
     }
   }
 
+  const loadNext = () => {
+    setAnswer('')
+    setWork('')
+    setResult(null)
+    setShowHint(false)
+    setLoading(true)
+    setSampleRetry((count) => count + 1)
+  }
+
   const visibleError = error ? errorCopy(error) : null
 
   if (!courseId) {
     return (
-      <div className="adaptive-quiz">
-        <header className="quiz-page-header">
+      <div className="page adaptive-quiz">
+        <header className="page-header">
           <div>
+            <p className="page-kicker">Practice</p>
             <h1>Practice</h1>
-            <p>Select a course in the sidebar before starting a question.</p>
+            <p className="page-lead">Select a course in the sidebar before starting a question.</p>
           </div>
         </header>
-        <section className="quiz-empty-state">
+        <section className="empty-state">
           <strong>Select a course to practice</strong>
           <span>Create or choose a course so grading can be saved to the right learning history.</span>
         </section>
@@ -157,25 +169,25 @@ export default function AdaptiveQuiz() {
   }
 
   return (
-    <div className="adaptive-quiz">
-      <header className="quiz-page-header">
+    <div className="page adaptive-quiz">
+      <div className="quiz-progress" role="progressbar" aria-label="Practice progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={result ? 100 : 42}><span style={{ width: result ? '100%' : '42%' }} /></div>
+      <header className="page-header">
         <div>
-          <h1>Practice</h1>
-          <p>Answer one question, then review the feedback.</p>
+          <p className="page-kicker">Practice</p>
+          <h1>One question at a time</h1>
+          <p className="page-lead">Answer first. Hints and extra options stay out of the way until you need them.</p>
         </div>
-        <Link className="quiz-diagnosis-link" to="/diagnosis">
-          Review learning gaps
-        </Link>
+        <Link className="btn-secondary quiz-gaps-link" to="/diagnosis">Review gaps</Link>
       </header>
 
       <p>
-        <button className="quiz-secondary-button" onClick={() => setShowGenerator((open) => !open)} type="button">
+        <button className="btn-ghost" onClick={() => setShowGenerator((open) => !open)} type="button">
           {showGenerator ? 'Hide AI question' : 'Generate a question on another topic'}
         </button>
       </p>
 
       {showGenerator && (
-        <form className="quiz-generate-form" onSubmit={(event) => void generateQuestion(event)}>
+        <form className="quiz-generate-form surface-card" onSubmit={(event) => void generateQuestion(event)}>
           <label htmlFor="quiz-concept">Create an AI practice question</label>
           <input
             autoComplete="off"
@@ -185,37 +197,33 @@ export default function AdaptiveQuiz() {
             placeholder="Enter a topic, e.g. multivariable chain rule"
             value={requestedConcept}
           />
-          <button disabled={generating || !requestedConcept.trim()} type="submit">
+          <button className="btn-primary" disabled={generating || !requestedConcept.trim()} type="submit">
             {generating ? 'Creating question…' : 'Generate question'}
           </button>
         </form>
       )}
 
-      {visibleError && <div className="quiz-api-error" role="alert">
-        <div className="quiz-api-error-copy">
+      {visibleError && <div className="error-banner" role="alert">
+        <div>
           <strong>{visibleError.title}</strong>
           <p>{visibleError.message}</p>
         </div>
-        {errorAction === 'load' && !question && <button className="quiz-retry-button" onClick={() => { setLoading(true); setSampleRetry((count) => count + 1) }} type="button">Try again</button>}
+        {errorAction === 'load' && !question && <button className="btn-secondary" onClick={() => { setLoading(true); setSampleRetry((count) => count + 1) }} type="button">Try again</button>}
       </div>}
 
-      {loading && <div aria-live="polite" className="quiz-loading" role="status">
-        Loading a practice question…
-      </div>}
+      {loading && <div aria-live="polite" className="loading-state" role="status"><strong>Loading a practice question…</strong><span className="skeleton" /></div>}
 
-      {!loading && !question && !error && <section className="quiz-empty-state">
+      {!loading && !question && !error && <section className="empty-state">
         <strong>No practice question is available yet</strong>
         <span>Try again in a moment, or create a question from a topic above.</span>
-        <button className="quiz-retry-button" onClick={() => { setLoading(true); setSampleRetry((count) => count + 1) }} type="button">Load a question</button>
+        <button className="btn-primary" onClick={() => { setLoading(true); setSampleRetry((count) => count + 1) }} type="button">Load a question</button>
       </section>}
 
-      {question && <section aria-labelledby="quiz-question-title" className="quiz-question-card">
+      {question && <section aria-labelledby="quiz-question-title" className="quiz-question-card surface-card">
         <div className="quiz-question-meta">
-          <span className="quiz-concept-pill">{question.concept}</span>
+          <span className="chip">{question.concept}</span>
         </div>
-        <div className="quiz-live-prompt">
-          <p id="quiz-question-title">{question.prompt}</p>
-        </div>
+        <p className="quiz-prompt" id="quiz-question-title">{question.prompt}</p>
 
         <form className="quiz-live-form" onSubmit={(event) => void submitAnswer(event)}>
           <label htmlFor="quiz-live-answer">Final answer</label>
@@ -231,10 +239,18 @@ export default function AdaptiveQuiz() {
               required
               value={answer}
             />
-            <button disabled={submitting} type="submit">
+            <button className="btn-primary" disabled={submitting} type="submit">
               {submitting ? 'Checking…' : 'Check answer'}
             </button>
           </div>
+
+          <div className="quiz-disclose">
+            <button className="btn-ghost" onClick={() => { setShowHint((open) => !open); if (!showHint) setAssistanceCondition('hint-assisted') }} type="button">
+              {showHint ? 'Hide hint' : 'Need a hint?'}
+            </button>
+            {showHint && <p className="quiz-hint">Restate the question in your own words, then write the first relationship you know before substituting numbers.</p>}
+          </div>
+
           <details className="quiz-optional-details">
             <summary>Optional working and attempt condition</summary>
             <label htmlFor="quiz-assistance">Attempt condition</label>
@@ -275,6 +291,7 @@ export default function AdaptiveQuiz() {
             {` · ${result.grading_method === 'ai' ? 'AI graded' : 'Deterministic grading'}`}
             {` · ${result.assistance_condition === 'unaided' ? 'Unaided attempt' : `${result.assistance_condition ?? 'assisted'} attempt`}`}
           </small>
+          <button className="btn-primary" onClick={loadNext} type="button">Next question</button>
         </section>}
       </section>}
     </div>

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import Icon from '../../components/Icon'
+import RichText from '../../components/RichText'
 import { ApiError, apiRequest } from '../../services/api_client'
 import './tutor-workspace.css'
-import '../../features/assessment/diagnostic-review.css'
 
 type TutorMessage = { role: 'student' | 'tutor'; text: string }
 type TutorHistoryMessage = { role: string; content: string; created_at: string }
@@ -20,10 +21,6 @@ const tutorActions = [
 ]
 
 const symbols = ['∇', '∂', '∫', '∑', '·', '⟨ , ⟩', '||v||', '\\frac{df}{dx}']
-
-function Icon({ children, className = '' }: { children: string; className?: string }) {
-  return <span aria-hidden="true" className={`material-symbols-outlined ${className}`}>{children}</span>
-}
 
 function TutorWorkspace() {
   const navigateTo = useNavigate()
@@ -44,10 +41,12 @@ function TutorWorkspace() {
   const [historyError, setHistoryError] = useState('')
   const [providerStatus, setProviderStatus] = useState<'unchecked' | 'available' | 'unavailable'>('unchecked')
   const [showSymbolToolbar, setShowSymbolToolbar] = useState(false)
+  const [showTools, setShowTools] = useState(false)
   const [notice, setNotice] = useState('')
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const mediaInputRef = useRef<HTMLInputElement>(null)
+  const threadRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let active = true
@@ -81,6 +80,20 @@ function TutorWorkspace() {
     return () => { active = false }
   }, [])
 
+  useEffect(() => {
+    const textarea = composerRef.current
+    if (!textarea) return
+    textarea.style.height = 'auto'
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 180)}px`
+  }, [draft])
+
+  useEffect(() => {
+    const thread = threadRef.current
+    if (!thread) return
+    if (typeof thread.scrollTo === 'function') thread.scrollTo({ top: thread.scrollHeight, behavior: 'smooth' })
+    else thread.scrollTop = thread.scrollHeight
+  }, [messages, sending])
+
   const showNotice = (message: string) => {
     setNotice(message)
     window.setTimeout(() => setNotice(''), 3000)
@@ -112,7 +125,6 @@ function TutorWorkspace() {
       }
       const message = reason instanceof Error ? reason.message : 'The tutor could not answer'
       setChatError(message)
-      setMessages((current) => current.filter((item, index) => !(index === current.length - 1 && item.role === 'student' && item.text === text)))
       if (!messageOverride) setDraft(text)
     } finally {
       setSending(false)
@@ -238,131 +250,158 @@ function TutorWorkspace() {
     }
   }
 
+  const startNewChat = () => {
+    setConversationId(null)
+    setMessages([])
+    setChatError('')
+  }
+
+  const weakConcepts = [...(progress?.mastery ?? [])].sort((a, b) => a.score - b.score).slice(0, 3)
+  const starterChips = [
+    ...weakConcepts.map((item) => `Help me understand ${item.concept}`),
+    selectedMaterialId ? `Summarize ${sources.find((source) => source.id === selectedMaterialId)?.filename ?? 'this source'}` : 'Walk me through a worked example',
+    'Give me a hint without revealing the answer',
+  ].slice(0, 4)
+
+  const selectedSource = sources.find((source) => source.id === selectedMaterialId)
+
   return (
     <div className="tutor-workspace">
-        <div className="tutor-main">
-          <header className="tutor-course-header panel">
-            <div className="tutor-course-header__identity">
-              <span className="tutor-course-header__icon"><Icon>neurology</Icon></span>
-              <div>
-                <div className="tutor-course-header__eyebrow"><strong>AI TUTOR WORKSPACE</strong><i /><span>{sources.length} source(s) available</span></div>
-                <h1>Study with your AI tutor</h1>
-              </div>
-            </div>
-            <div className="tutor-course-header__actions">
-              <span aria-live="polite" className={`socratic-mode is-${providerStatus}`}><i /> <strong>{providerStatus === 'available' ? 'AI provider available' : providerStatus === 'unavailable' ? 'AI provider unavailable' : 'AI provider not checked'}</strong></span>
-              <button onClick={() => void openConversationHistory()} type="button"><Icon>history</Icon>Conversation history</button>
-            </div>
-          </header>
-
-          <div className="tutor-grid">
-            <aside className="tutor-context">
-              <section className="tutor-card live-study-card">
-                <div className="tutor-card__label"><span><Icon>menu_book</Icon>Answer source</span></div>
-                <label className="tutor-source-select">Ground responses in a saved document
-                  <select onChange={(event) => setSelectedMaterialId(event.target.value ? Number(event.target.value) : null)} value={selectedMaterialId ?? ''}>
-                    <option value="">No source selected</option>
-                    {sources.map((source) => <option key={source.id} value={source.id}>{source.filename}</option>)}
-                  </select>
-                </label>
-                <small>{selectedMaterialId ? 'Selected source text is passed to the tutor with each question.' : 'No document context is currently attached.'}</small>
-              </section>
-
-              <section className="tutor-card source-card">
-                <div className="source-card__title"><span><small>Uploaded source library</small><strong>{sources.length} file(s)</strong></span><button aria-label="Open uploaded materials" onClick={() => navigateTo('/resources')} type="button"><Icon>open_in_new</Icon></button></div>
-                {sources.length === 0 ? <p>No documents uploaded. Add a PDF or text file in Learning Resources.</p> : sources.map((source) => <button className="tutor-source-row" key={source.id} onClick={() => setSelectedMaterialId(source.id)} type="button"><Icon>description</Icon><span>{source.filename}<small>{(source.byte_size / 1024).toFixed(1)} KB</small></span></button>)}
-              </section>
-
-              <section className="tutor-card syllabus-card">
-                <h2>Your learning activity</h2>
-                <p>{progress ? `${progress.attempts} graded attempt(s) · ${progress.reviews_due} review(s) due` : 'Loading saved progress…'}</p>
-                {progress?.mastery.slice(0, 4).map((item) => <div className="tutor-mastery-row" key={item.concept}><span>{item.concept}</span><strong>{item.score}%</strong></div>)}
-                <button onClick={() => navigateTo('/progress')} type="button"><span><Icon>insights</Icon>View progress and scheduled reviews</span><small>Open</small></button>
-              </section>
-            </aside>
-
-            <section aria-label="Socratic tutor conversation" className="tutor-dialogue">
-              <div aria-live="polite" className="conversation-card tutor-card">
-                <div className="session-timeline"><i /><span>{messages.length ? `${messages.length} saved conversation message(s)` : 'Start a conversation with your tutor'}</span><i /></div>
-                {messages.length === 0 && <p className="tutor-empty-state">Your saved tutor conversation will appear here. Ask a question below to begin.</p>}
-                {messages.map((message, index) => (
-                  <article className={`chat-message${message.role === 'student' ? ' chat-message--student' : ' chat-message--tutor'}`} key={`${message.role}-${index}`}>
-                    <div className="chat-message__byline">{message.role === 'student' ? <><span>{account?.display_name ?? account?.full_name ?? 'You'}</span><b><Icon>person</Icon></b></> : <><b className="tutor-avatar">A</b><strong>Alchemy Tutor</strong><span>AI response</span></>}</div>
-                    <div className={message.role === 'student' ? 'student-bubble' : 'tutor-response'}><p>{message.text}</p></div>
-                  </article>
-                ))}
-                {chatError && <p className="tutor-api-error" role="alert">{chatError}</p>}
-                {sending && <p aria-live="polite" className="tutor-api-error">Tutor is preparing a response…</p>}
-
-                <div className="tutor-actions">
-                  <strong>Tutor Actions:</strong>
-                  {tutorActions.map((action) => <button disabled={sending} key={action.label} onClick={() => chooseTutorAction(action.label)} type="button"><Icon>{action.icon}</Icon>{action.label}</button>)}
-                </div>
-              </div>
-
-              <form className="composer-card tutor-card" onSubmit={sendMessage}>
-                <div className="composer-context">
-                  <div><span className="context-chip"><Icon>attach_file</Icon>{selectedMaterialId ? sources.find((source) => source.id === selectedMaterialId)?.filename : 'No document source selected'}</span><span className="context-chip"><Icon>draw</Icon>Personal scratchpad available</span></div>
-                  <span className="composer-sync"><i />{processingMedia ? 'Transcribing media…' : 'Media upload ready'}</span>
-                </div>
-                {showSymbolToolbar && <div className="symbol-toolbar"><strong>Symbols:</strong>{symbols.map((symbol) => <button aria-label={`Insert ${symbol}`} key={symbol} onClick={() => insertSymbol(symbol)} type="button">{symbol === '\\frac{df}{dx}' ? 'frac' : symbol}</button>)}</div>}
-                <textarea
-                  aria-label="Reply to Alchemy tutor"
-                  onChange={(event) => setDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                      event.preventDefault()
-                      sendMessage()
-                    }
-                  }}
-                  placeholder="Ask the Alchemy tutor, insert equations, or paste your work..."
-                  ref={composerRef}
-                  rows={3}
-                  value={draft}
-                />
-                <div className="composer-actions">
-                  <div>
-                    <button aria-label="Toggle math symbols" aria-pressed={showSymbolToolbar} onClick={() => setShowSymbolToolbar((visible) => !visible)} title="Toggle math symbols" type="button"><Icon>keyboard</Icon></button>
-                    <button aria-label="Upload image or handwriting" onClick={() => mediaInputRef.current?.click()} title="Upload image or handwriting" type="button"><Icon>add_photo_alternate</Icon></button>
-                    <button aria-label={recording ? 'Stop voice recording' : 'Start voice recording'} disabled={processingMedia} onClick={() => void toggleVoiceRecording()} title={recording ? 'Stop Voice Dictation' : 'Voice Dictation'} type="button"><Icon>{recording ? 'stop' : processingMedia ? 'hourglass_top' : 'mic'}</Icon></button>
-                  </div>
-                  <span className="send-hint">⌘ + Enter to Send</span>
-                  <button className="send-reply" disabled={sending || processingMedia} type="submit">{sending ? 'Waiting for tutor…' : 'Send Socratic Reply'}<Icon>arrow_upward</Icon></button>
-                  <input accept="image/*" aria-label="Upload handwritten work or image" className="visually-hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void transcribeImage(file); event.target.value = '' }} ref={mediaInputRef} type="file" />
-                </div>
-              </form>
-            </section>
-
-            <aside className="tutor-insights">
-              <section className="tutor-card scratchpad-card">
-                <div className="insight-title"><span><Icon>functions</Icon>Working notes</span><small>Local to this page</small></div>
-                <textarea aria-label="Personal math scratchpad" onChange={(event) => window.sessionStorage.setItem('synapse.tutorScratchpad', event.target.value)} placeholder="Write equations or notes while studying…" rows={7} defaultValue={window.sessionStorage.getItem('synapse.tutorScratchpad') ?? ''} />
-              </section>
-
-              <section className="tutor-card dependency-card">
-                <div className="insight-title"><span><Icon>troubleshoot</Icon>Saved mastery</span><small>From graded work</small></div>
-                {!progress?.mastery.length && <p>Complete a graded quiz to see concept mastery here.</p>}
-                {progress?.mastery.slice(0, 5).map((item) => <div className="dependency-item" key={item.concept}><div><strong>{item.concept}</strong><b>{item.score}%</b></div><span className="dependency-progress"><i style={{ width: `${item.score}%` }} /></span></div>)}
-              </section>
-
-              <section className="tutor-card microstep-card">
-                <div className="insight-title"><span><Icon>bolt</Icon>Next steps</span></div>
-                <p>{progress?.reviews_due ?? 0} spaced review(s) currently due.</p>
-                <button className="start-micro-drill" onClick={() => navigateTo('/quiz')} type="button">Practice a question<Icon>quiz</Icon></button>
-                <button className="start-micro-drill" onClick={() => navigateTo('/progress')} type="button">Review progress<Icon>insights</Icon></button>
-              </section>
-            </aside>
-          </div>
+      <header className="tutor-toolbar">
+        <div>
+          <p className="page-kicker">Tutor</p>
+          <h1>Ask anything about this course</h1>
         </div>
+        <div className="tutor-toolbar__actions">
+          <span aria-live="polite" className={`socratic-mode is-${providerStatus}`}>
+            <i />
+            {providerStatus === 'available' ? 'Socratic mode' : providerStatus === 'unavailable' ? 'Tutor unavailable' : 'Socratic tutor'}
+          </span>
+          <button className="btn-secondary" onClick={() => void openConversationHistory()} type="button">History</button>
+          <button className="btn-ghost" onClick={startNewChat} type="button">New chat</button>
+          <button className="btn-ghost tutor-tools-toggle" onClick={() => setShowTools((open) => !open)} type="button">{showTools ? 'Hide tools' : 'Study tools'}</button>
+        </div>
+      </header>
+
+      <div className="tutor-stage">
+        <section aria-label="Socratic tutor conversation" className="tutor-thread" ref={threadRef}>
+          {messages.length === 0 && (
+            <div className="tutor-empty">
+              <span className="tutor-empty__mark">A</span>
+              <h2>How can I help you study?</h2>
+              <p>Ask a question, paste your work, or start from a prompt tied to this course.</p>
+              <div className="tutor-starters">
+                {starterChips.map((chip) => (
+                  <button disabled={sending} key={chip} onClick={() => chooseTutorAction(chip)} type="button">{chip}</button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {messages.map((message, index) => (
+            <article className={`chat-message chat-message--${message.role}`} key={`${message.role}-${index}`}>
+              <div className="chat-message__meta">{message.role === 'student' ? (account?.display_name ?? account?.full_name ?? 'You') : 'Alchemy Tutor'}</div>
+              <div className="chat-message__body">
+                {message.role === 'tutor' ? <RichText text={message.text} /> : <p>{message.text}</p>}
+              </div>
+            </article>
+          ))}
+          {sending && <p aria-live="polite" className="tutor-thinking">Tutor is thinking…</p>}
+          {chatError && <p className="error-banner" role="alert">{chatError}</p>}
+
+          {messages.length > 0 && (
+            <div className="tutor-actions">
+              {tutorActions.map((action) => (
+                <button disabled={sending} key={action.label} onClick={() => chooseTutorAction(action.label)} type="button">
+                  <Icon name={action.icon} />
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {showTools && (
+          <aside className="tutor-tools surface-card">
+            <h2>Study tools</h2>
+            <label>
+              Ground answers in a source
+              <select onChange={(event) => setSelectedMaterialId(event.target.value ? Number(event.target.value) : null)} value={selectedMaterialId ?? ''}>
+                <option value="">No source selected</option>
+                {sources.map((source) => <option key={source.id} value={source.id}>{source.filename}</option>)}
+              </select>
+            </label>
+            <button className="btn-secondary" onClick={() => navigateTo('/resources')} type="button">Open materials</button>
+            <label>
+              Working notes
+              <textarea
+                aria-label="Personal math scratchpad"
+                defaultValue={window.sessionStorage.getItem('synapse.tutorScratchpad') ?? ''}
+                onChange={(event) => window.sessionStorage.setItem('synapse.tutorScratchpad', event.target.value)}
+                placeholder="Write equations or notes while studying…"
+              />
+            </label>
+            <p className="muted">{progress ? `${progress.attempts} graded attempts · ${progress.reviews_due} reviews due` : 'Loading progress…'}</p>
+          </aside>
+        )}
+      </div>
+
+      <form className="tutor-composer" onSubmit={sendMessage}>
+        <div className="tutor-composer__context">
+          <span className="chip"><Icon name="menu_book" />{selectedSource?.filename ?? 'No source attached'}</span>
+          <span className="chip">Socratic guidance</span>
+        </div>
+        {showSymbolToolbar && (
+          <div className="symbol-toolbar">
+            {symbols.map((symbol) => (
+              <button aria-label={`Insert ${symbol}`} key={symbol} onClick={() => insertSymbol(symbol)} type="button">{symbol === '\\frac{df}{dx}' ? 'frac' : symbol}</button>
+            ))}
+          </div>
+        )}
+        <textarea
+          aria-label="Reply to Alchemy tutor"
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault()
+              void sendMessage()
+            }
+          }}
+          placeholder="Message the tutor…"
+          ref={composerRef}
+          rows={1}
+          value={draft}
+        />
+        <div className="tutor-composer__bar">
+          <div>
+            <button aria-label="Toggle math symbols" aria-pressed={showSymbolToolbar} className="composer-tool" onClick={() => setShowSymbolToolbar((visible) => !visible)} type="button"><Icon name="functions" /></button>
+            <button aria-label="Upload image or handwriting" className="composer-tool" onClick={() => mediaInputRef.current?.click()} type="button"><Icon name="add_photo_alternate" /></button>
+            <button aria-label={recording ? 'Stop voice recording' : 'Start voice recording'} className="composer-tool" disabled={processingMedia} onClick={() => void toggleVoiceRecording()} type="button"><Icon name={recording ? 'stop' : processingMedia ? 'hourglass_top' : 'mic'} /></button>
+          </div>
+          <button aria-label={sending ? 'Waiting for tutor' : 'Send message'} className="send-reply" disabled={sending || processingMedia} type="submit">
+            <Icon name="arrow_upward" />
+          </button>
+          <input accept="image/*" aria-label="Upload handwritten work or image" className="visually-hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void transcribeImage(file); event.target.value = '' }} ref={mediaInputRef} type="file" />
+        </div>
+      </form>
+
       {notice && <div aria-live="polite" className="toast">{notice}</div>}
       {showSessionLog && (
         <div className="modal-backdrop" onClick={() => setShowSessionLog(false)} role="presentation">
-          <section aria-labelledby="session-log-title" aria-modal="true" className="tool-dialog session-log-dialog" onClick={(event) => event.stopPropagation()} role="dialog">
-            <div className="tool-dialog__heading"><div><span className="eyebrow">{account?.display_name ?? account?.full_name ?? 'Account'}</span><h2 id="session-log-title">Saved tutor conversation</h2></div><button aria-label="Close conversation history" className="icon-button" onClick={() => setShowSessionLog(false)} type="button"><Icon>close</Icon></button></div>
-            {historyError && <p className="tutor-api-error" role="alert">{historyError}</p>}
+          <section aria-labelledby="session-log-title" aria-modal="true" className="tool-dialog" onClick={(event) => event.stopPropagation()} role="dialog">
+            <div className="dialog-heading">
+              <h2 id="session-log-title">Saved conversations</h2>
+              <button aria-label="Close conversation history" className="icon-btn" onClick={() => setShowSessionLog(false)} type="button"><Icon name="close" /></button>
+            </div>
+            {historyError && <p className="error-banner" role="alert">{historyError}</p>}
             {loadingHistory && <p aria-live="polite">Loading saved conversations…</p>}
             {!loadingHistory && conversationSummaries.length === 0 && <p>No saved conversations yet. Start a chat to build your history.</p>}
-            {!loadingHistory && conversationSummaries.map((conversation) => <button className={`session-log-entry${conversation.id === conversationId ? ' is-current' : ''}`} disabled={loadingHistory} key={conversation.id} onClick={() => void selectConversation(conversation.id)} type="button"><strong>{conversation.preview}</strong><span>{conversation.updatedAt ? new Date(conversation.updatedAt).toLocaleString() : 'Date unavailable'}{conversation.id === conversationId ? ' · Current' : ''}</span></button>)}
+            {!loadingHistory && conversationSummaries.map((conversation) => (
+              <button className={`session-log-entry${conversation.id === conversationId ? ' is-current' : ''}`} disabled={loadingHistory} key={conversation.id} onClick={() => void selectConversation(conversation.id)} type="button">
+                <strong>{conversation.preview}</strong>
+                <span>{conversation.updatedAt ? new Date(conversation.updatedAt).toLocaleString() : 'Date unavailable'}{conversation.id === conversationId ? ' · Current' : ''}</span>
+              </button>
+            ))}
           </section>
         </div>
       )}

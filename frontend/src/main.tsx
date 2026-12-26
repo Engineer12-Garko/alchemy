@@ -1,8 +1,11 @@
-import { createRoot } from 'react-dom/client';
-import './tokens.css';
-import './index.css';
-import App from './App';
-import './readability.css';
+import { createRoot } from 'react-dom/client'
+import './tokens.css'
+import './index.css'
+import App from './App'
+import './readability.css'
+import { applyTheme, getStoredTheme } from './theme'
 
-const container = document.getElementById('root') as HTMLElement;
-createRoot(container!).render(<App />);
+applyTheme(getStoredTheme())
+
+const container = document.getElementById('root') as HTMLElement
+createRoot(container).render(<App />)

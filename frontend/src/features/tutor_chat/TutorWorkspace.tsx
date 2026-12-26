@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useOutletContext } from 'react-router-dom'
 import Icon from '../../components/Icon'
 import RichText from '../../components/RichText'
 import { ApiError, apiRequest } from '../../services/api_client'
+import { preferenceChipLabel } from '../settings/learningPreferences'
 import './tutor-workspace.css'
 
 type TutorMessage = { role: 'student' | 'tutor'; text: string }
@@ -10,20 +11,14 @@ type TutorHistoryMessage = { role: string; content: string; created_at: string }
 type TutorConversationSummary = { id: string; preview: string; updatedAt: string }
 interface TutorSource { id: number; filename: string; byte_size: number }
 interface TutorProgress { attempts: number; reviews_due: number; mastery: { concept: string; score: number }[] }
-interface TutorAccount { display_name?: string; full_name?: string }
-
-const tutorActions = [
-  { icon: 'auto_stories', label: 'Explain more simply' },
-  { icon: 'calculate', label: 'Show a worked example' },
-  { icon: 'lightbulb', label: 'Give me a hint' },
-  { icon: 'alt_route', label: 'Try another method' },
-  { icon: 'quiz', label: 'Test my understanding' },
-]
+interface TutorAccount { display_name?: string; full_name?: string; preferences?: Record<string, unknown> }
 
 const symbols = ['∇', '∂', '∫', '∑', '·', '⟨ , ⟩', '||v||', '\\frac{df}{dx}']
 
 function TutorWorkspace() {
   const navigateTo = useNavigate()
+  const outlet = useOutletContext<{ courseId: number | null } | null>()
+  const courseId = outlet?.courseId ?? null
   const [messages, setMessages] = useState<TutorMessage[]>([])
   const [draft, setDraft] = useState('')
   const [conversationId, setConversationId] = useState<string | null>(null)
@@ -43,6 +38,7 @@ function TutorWorkspace() {
   const [showSymbolToolbar, setShowSymbolToolbar] = useState(false)
   const [showTools, setShowTools] = useState(false)
   const [notice, setNotice] = useState('')
+  const [suggestions, setSuggestions] = useState<string[]>([])
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const mediaInputRef = useRef<HTMLInputElement>(null)
@@ -72,6 +68,9 @@ function TutorWorkspace() {
         if (!active) return
         setConversationId(latest)
         setMessages(history.map((item) => ({ role: item.role === 'user' ? 'student' : 'tutor', text: item.content })))
+        const followUps = await apiRequest<{ suggestions: string[] }>(`/tutor/conversations/${encodeURIComponent(latest)}/suggestions`)
+        if (!active) return
+        setSuggestions(followUps.suggestions ?? [])
       } catch (reason) {
         if (active) setChatError(reason instanceof Error ? reason.message : 'Unable to restore tutor history')
       }
@@ -109,16 +108,18 @@ function TutorWorkspace() {
     }
     setSending(true)
     setChatError('')
+    setSuggestions([])
     setMessages((current) => [...current, { role: 'student', text }])
     if (!messageOverride) setDraft('')
     try {
-      const result = await apiRequest<{ conversation_id: string; reply: string }>('/tutor/chat', {
+      const result = await apiRequest<{ conversation_id: string; reply: string; suggestions?: string[] }>('/tutor/chat', {
         method: 'POST',
-        body: JSON.stringify({ conversation_id: conversationId, message: text, material_id: selectedMaterialId }),
+        body: JSON.stringify({ conversation_id: conversationId, message: text, material_id: selectedMaterialId, course_id: courseId }),
       })
       setConversationId(result.conversation_id)
       setProviderStatus('available')
       setMessages((current) => [...current, { role: 'tutor', text: result.reply }])
+      setSuggestions((result.suggestions ?? []).filter((item) => item.trim()).slice(0, 4))
     } catch (reason) {
       if (reason instanceof ApiError && (reason.status === 0 || reason.status === 502 || reason.status === 503)) {
         setProviderStatus('unavailable')
@@ -242,6 +243,8 @@ function TutorWorkspace() {
       const history = await apiRequest<TutorHistoryMessage[]>(`/tutor/conversations/${encodeURIComponent(id)}`)
       setConversationId(id)
       setMessages(history.map((item) => ({ role: item.role === 'user' ? 'student' : 'tutor', text: item.content })))
+      const followUps = await apiRequest<{ suggestions: string[] }>(`/tutor/conversations/${encodeURIComponent(id)}/suggestions`)
+      setSuggestions(followUps.suggestions ?? [])
       setShowSessionLog(false)
     } catch (reason) {
       setHistoryError(reason instanceof Error ? reason.message : 'Unable to open this conversation')
@@ -253,6 +256,7 @@ function TutorWorkspace() {
   const startNewChat = () => {
     setConversationId(null)
     setMessages([])
+    setSuggestions([])
     setChatError('')
   }
 
@@ -276,6 +280,9 @@ function TutorWorkspace() {
           <span aria-live="polite" className={`socratic-mode is-${providerStatus}`}>
             <i />
             {providerStatus === 'available' ? 'Socratic mode' : providerStatus === 'unavailable' ? 'Tutor unavailable' : 'Socratic tutor'}
+          </span>
+          <span className="chip" title="AI tutoring adapts to your saved learning style and weekly goal">
+            {preferenceChipLabel(account?.preferences)}
           </span>
           <button className="btn-secondary" onClick={() => void openConversationHistory()} type="button">History</button>
           <button className="btn-ghost" onClick={startNewChat} type="button">New chat</button>
@@ -309,12 +316,11 @@ function TutorWorkspace() {
           {sending && <p aria-live="polite" className="tutor-thinking">Tutor is thinking…</p>}
           {chatError && <p className="error-banner" role="alert">{chatError}</p>}
 
-          {messages.length > 0 && (
+          {!sending && suggestions.length > 0 && messages.at(-1)?.role === 'tutor' && (
             <div className="tutor-actions">
-              {tutorActions.map((action) => (
-                <button disabled={sending} key={action.label} onClick={() => chooseTutorAction(action.label)} type="button">
-                  <Icon name={action.icon} />
-                  {action.label}
+              {suggestions.map((suggestion) => (
+                <button key={suggestion} onClick={() => chooseTutorAction(suggestion)} type="button">
+                  {suggestion}
                 </button>
               ))}
             </div>

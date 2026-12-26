@@ -38,6 +38,16 @@
   gap: 10px;
 }
 
+.settings-adapt-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
 .task-row,
 .mastery-row {
   display: grid;

@@ -157,4 +157,22 @@ describe('RichText', () => {
     expect(container.querySelector('.katex-display')).not.toBeNull()
     expectNoRawMarkup(container)
   })
+
+  it('renders inline math and chemistry without block wrappers', () => {
+    const { container } = render(
+      <button type="button">
+        <RichText inline text={'Explain why the substitution $x = y + \\frac{b}{4a}$ removes the cubic term. Water is \\ce{H2O}.'} />
+      </button>,
+    )
+    const button = container.querySelector('button')
+    expect(button).not.toBeNull()
+    expect(button?.querySelector('.katex')).not.toBeNull()
+    expect(button?.querySelector('p, div')).toBeNull()
+    expect(button?.querySelector('.rich-text--inline')).not.toBeNull()
+    const visible = visibleText(button as HTMLElement)
+    expect(visible).not.toContain('\\frac')
+    expect(visible).not.toContain('\\ce')
+    expect(visible).not.toContain('$')
+    expect(visible).toContain('Explain why the substitution')
+  })
 })

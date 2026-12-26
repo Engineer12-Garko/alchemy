@@ -135,6 +135,15 @@
   border-radius: var(--r-pill);
   background: var(--surface);
   color: var(--text);
+  text-align: left;
+  white-space: normal;
+}
+
+.tutor-starters .rich-text--inline,
+.tutor-actions .rich-text--inline,
+.chat-message__body .rich-text,
+.session-log-entry .rich-text--inline {
+  min-width: 0;
 }
 
 .chat-message {
@@ -178,6 +187,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
 }
 
 .tutor-tools {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import RichText from '../../components/RichText'
 import { apiRequest } from '../../services/api_client'
 import './overview-page.css'
 
@@ -73,8 +74,8 @@ export default function OverviewPage() {
         <>
           <section className="overview-hero surface-card">
             <p className="page-kicker">What to study next</p>
-            <h2>{nextAction.title}</h2>
-            <p>{nextAction.detail}</p>
+            <h2><RichText inline text={nextAction.title} /></h2>
+            <p><RichText inline text={nextAction.detail} /></p>
             <Link className="btn-primary" to={nextAction.href}>{nextAction.cta}</Link>
           </section>
 
@@ -87,7 +88,7 @@ export default function OverviewPage() {
               {dueReviews.length ? (
                 <ul className="overview-list">
                   {dueReviews.slice(0, 5).map((review) => (
-                    <li key={review.id}><span>{review.concept}</span><time dateTime={review.due_at}>{formatDate(review.due_at)}</time></li>
+                    <li key={review.id}><span><RichText inline text={review.concept} /></span><time dateTime={review.due_at}>{formatDate(review.due_at)}</time></li>
                   ))}
                 </ul>
               ) : <p className="muted">You’re up to date. New cards appear after graded practice.</p>}
@@ -101,7 +102,7 @@ export default function OverviewPage() {
               {upcomingTasks.length ? (
                 <ul className="overview-list">
                   {upcomingTasks.map((task) => (
-                    <li key={task.id}><span><strong>{task.title}</strong><small>{task.duration_minutes} minutes</small></span><time dateTime={task.due_at}>{formatDate(task.due_at)}</time></li>
+                    <li key={task.id}><span><strong><RichText inline text={task.title} /></strong><small>{task.duration_minutes} minutes</small></span><time dateTime={task.due_at}>{formatDate(task.due_at)}</time></li>
                   ))}
                 </ul>
               ) : <p className="muted">No upcoming sessions yet.</p>}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
+import RichText from '../../components/RichText'
 import { apiRequest } from '../../services/api_client'
 import './workspace-pages.css'
 
@@ -159,8 +160,8 @@ export default function StudyPlannerPage() {
         )}
         {next ? (
           <>
-            <h2>{next.title}</h2>
-            <p>{next.reason}</p>
+            <h2><RichText inline text={next.title} /></h2>
+            <RichText text={next.reason} />
             <small>{next.source} · {next.duration_minutes} minutes</small>
             <Link className="btn-primary" to={next.href}>Start this session</Link>
           </>
@@ -194,9 +195,9 @@ export default function StudyPlannerPage() {
             <label>
               <input checked={task.completed} onChange={(event) => void toggle(task, event.target.checked)} type="checkbox" />
               <span>
-                <strong>{task.title}</strong>
+                <strong><RichText inline text={task.title} /></strong>
                 <small>{new Date(task.due_at).toLocaleString()} · {task.duration_minutes} minutes{task.kind ? ` · ${task.kind}` : ''}</small>
-                {task.description && <small>{task.description}</small>}
+                {task.description && <small><RichText inline text={task.description} /></small>}
               </span>
             </label>
             <button className="btn-danger" onClick={() => remove(task)} type="button">Delete</button>

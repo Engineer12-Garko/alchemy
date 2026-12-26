@@ -15,7 +15,12 @@ const suggestedPrompts = [
   'What should I review first to understand this material?',
 ]
 
+function snippetHasMath(snippet: string) {
+  return /\$|\\\(|\\\[|\\frac|\\ce\{|\\pu\{|\\[a-zA-Z]/.test(snippet)
+}
+
 function highlightSnippet(snippet: string, query: string) {
+  if (snippetHasMath(snippet)) return <RichText inline text={snippet} />
   if (!query.trim()) return snippet
   const parts = snippet.split(new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig'))
   return parts.map((part, index) => part.toLowerCase() === query.toLowerCase() ? <mark key={`${index}-${part}`}>{part}</mark> : part)
@@ -293,7 +298,13 @@ function CourseMaterials() {
           </label>
           {selectedMaterialText ? (
             <article className="extracted-text" style={{ fontSize: `${zoom}%` }}>
-              <pre>{documentSearch ? selectedMaterialText.split(new RegExp(`(${documentSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig')).map((part, index) => part.toLowerCase() === documentSearch.toLowerCase() ? <mark key={`${index}-${part}`}>{part}</mark> : part) : selectedMaterialText}</pre>
+              {snippetHasMath(selectedMaterialText) ? (
+                <RichText text={selectedMaterialText} />
+              ) : documentSearch ? (
+                <pre>{selectedMaterialText.split(new RegExp(`(${documentSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig')).map((part, index) => part.toLowerCase() === documentSearch.toLowerCase() ? <mark key={`${index}-${part}`}>{part}</mark> : part)}</pre>
+              ) : (
+                <pre>{selectedMaterialText}</pre>
+              )}
             </article>
           ) : (
             <div className="empty-state">
@@ -319,7 +330,7 @@ function CourseMaterials() {
             </div>
             <div className="suggested-prompts">
               {suggestedPrompts.map((prompt) => (
-                <button key={prompt} onClick={() => setQuery(prompt)} type="button">{prompt}</button>
+                <button key={prompt} onClick={() => setQuery(prompt)} type="button"><RichText inline text={prompt} /></button>
               ))}
             </div>
             {submittedQuestion && <div className="grounded-answer"><RichText text={submittedQuestion} /></div>}

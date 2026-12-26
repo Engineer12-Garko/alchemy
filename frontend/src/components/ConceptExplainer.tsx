@@ -37,7 +37,7 @@ export default function ConceptExplainer({ explainer }: { explainer: ExplainerDa
     <section className="concept-explainer" aria-label={`${explainer.concept} explainer`}>
       <header>
         <p className="concept-explainer__eyebrow">Interactive explainer</p>
-        <h3>{explainer.title}</h3>
+        <h3><RichText inline text={explainer.title} /></h3>
         <RichText text={explainer.summary} />
       </header>
 
@@ -65,7 +65,11 @@ export default function ConceptExplainer({ explainer }: { explainer: ExplainerDa
             return (
               <g key={node.id}>
                 <circle cx={point.x} cy={point.y} r="20" />
-                <text x={point.x} y={point.y + 4} textAnchor="middle">{node.label}</text>
+                <foreignObject height="28" width="56" x={point.x - 28} y={point.y - 14}>
+                  <div className="concept-explainer__node-label">
+                    <RichText inline text={node.label} />
+                  </div>
+                </foreignObject>
               </g>
             )
           })}
@@ -91,7 +95,7 @@ export default function ConceptExplainer({ explainer }: { explainer: ExplainerDa
       <ol className="concept-explainer__steps">
         {explainer.steps.map((step, index) => (
           <li className={index === stepIndex ? 'is-active' : ''} key={step.id}>
-            <button onClick={() => setStepIndex(index)} type="button">{step.title}</button>
+            <button onClick={() => setStepIndex(index)} type="button"><RichText inline text={step.title} /></button>
             {index === stepIndex && <RichText text={step.detail} />}
           </li>
         ))}

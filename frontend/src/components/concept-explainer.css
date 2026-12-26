@@ -36,9 +36,14 @@
   stroke: var(--brand);
 }
 
-.concept-explainer__graph text {
+.concept-explainer__node-label {
+  display: grid;
+  height: 28px;
+  place-items: center;
+  color: var(--text);
   font-size: 10px;
-  fill: var(--text);
+  line-height: 1.1;
+  text-align: center;
 }
 
 .concept-explainer__slider,

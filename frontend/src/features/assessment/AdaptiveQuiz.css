@@ -83,6 +83,28 @@
   color: var(--text);
 }
 
+.quiz-options {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.quiz-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.quiz-option input {
+  margin-top: 4px;
+}
+
 .quiz-optional-details summary {
   cursor: pointer;
   font-weight: 600;
